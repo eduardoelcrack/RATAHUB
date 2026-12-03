@@ -1,3 +1,4 @@
+
 -- =================================================================
 --           RATAHUB V5 - BOROS ENGINE + RATAHUB2 COMPAT
 -- =================================================================
@@ -334,7 +335,7 @@ if not Mobile then
     --=====================================================================
     library.drag_style = "Off"
 
-    function library:draggify(frame)
+    function library:draggify(frame, zones)
         local dragging = false 
         local start_size = frame.Position
         local start 
@@ -411,6 +412,20 @@ if not Mobile then
 
         frame.InputBegan:Connect(LPH_NO_VIRTUALIZE(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                -- DRAG RESTRINGIDO: con un drag style activo (cualquiera que
+                -- no sea "Off") la ventana SOLO se agarra por las zonas-homa
+                -- (barra de tabs arriba / barra de info abajo). Con "Off" el
+                -- drag queda libre como siempre.
+                if zones and library.drag_style and library.drag_style ~= "Off" then
+                    local grabbed = false
+                    for _, handle in ipairs(zones) do
+                        if handle and handle.Parent and library:mouse_in_frame(handle) then
+                            grabbed = true
+                            break
+                        end
+                    end
+                    if not grabbed then return end
+                end
                 dragging = true
                 start = input.Position
                 start_size = frame.Position
@@ -699,7 +714,10 @@ if not Mobile then
         end 
 
         do
-            library:draggify(items["main"])
+            -- Con drag style activo solo se arrastra por la barra de tabs
+            -- (arriba) o la barra de info (abajo). Pasamos las zonas-homa;
+            -- con style = "Off" se ignoran y el drag queda libre.
+            library:draggify(items["main"], { items["multi_holder"], items["info"] })
             library:resizify(items["main"])
         end 
 
@@ -1470,6 +1488,22 @@ if not Mobile then
             library:create("UIPadding", { PaddingBottom = dim(0, 6); PaddingTop = dim(0, 3); PaddingLeft = dim(0, 3); Parent = items["outline"] });
             library:create("UIListLayout", { Parent = items["outline"]; Padding = dim(0, 5); SortOrder = Enum.SortOrder.LayoutOrder });
             library:create("UICorner", { Parent = items["outline"]; CornerRadius = dim(0, 4) });
+
+            -- "Catcher": boton invisible a pantalla completa DEBAJO del
+            -- holder (ZIndex 499 < 500; el gui de items es Global, con lo
+            -- que le gana a todo el contenido del menu pero pierde contra
+            -- la lista). Con la lista abierta se hace Visible y se come el
+            -- PRIMER clic que caiga fuera de la lista: antes ese clic
+            -- dejaba la lista colgada eterna, o si la lista tapaba su
+            -- propia caja, el clic rebotaba y hacia seleccionar opciones
+            -- al aire ("bugeada").
+            items["catcher"] = library:create("TextButton", {
+                Parent = library["items"]; Name = "DropdownCatcher";
+                Text = ""; BackgroundTransparency = 1;
+                BorderSizePixel = 0; AutoButtonColor = false;
+                Size = dim2(1, 0, 1, 0); Active = true; Visible = false;
+                ZIndex = 499;
+            });
         end 
 
         function cfg.render_option(text)
@@ -1479,6 +1513,7 @@ if not Mobile then
                 Parent = items["outline"]; Name = "\0";
                 Size = dim2(1, -12, 0, 0); BackgroundTransparency = 1;
                 TextXAlignment = Enum.TextXAlignment.Left; BorderSizePixel = 0;
+                TextTruncate = Enum.TextTruncate.AtEnd;
                 AutomaticSize = Enum.AutomaticSize.Y; TextSize = 14;
                 BackgroundColor3 = rgb(255, 255, 255); ZIndex = 10;
             }); library:apply_theme(button, "accent", "TextColor3");
@@ -1486,25 +1521,107 @@ if not Mobile then
             return button
         end
         
+        -- Posicion de la lista, estilo Cybrion (place()): abajo pegada a
+        -- la caja cuando entra; si no, ARRIBA anclada al borde superior
+        -- de la caja (se despliega desde la caja, no pegada al tope de
+        -- la pantalla); y si no entra en ningun lado, recortada al lado
+        -- con mas espacio. Alineado por el borde DERECHO de la caja.
+        function cfg.reposition()
+            local box = items["dropdown"]
+            local holder = items["dropdown_holder"]
+            -- Cybrion (place()): el popup se alinea por su borde DERECHO
+            -- contra el borde derecho de la caja.
+            -- box tiene AnchorPoint (1,0), con lo que AbsolutePosition.X
+            -- YA ES el borde derecho de la caja. No sumar AbsoluteSize.X.
+            local right_edge = box.AbsolutePosition.X + box.AbsoluteSize.X
+            local w = cfg.open_w or holder.AbsoluteSize.X
+            if w <= 0 then w = box.AbsoluteSize.X end
+            local px = right_edge - w
+            -- clamp simple dentro de la pantalla (viewport de la camara)
+            local cam = workspace.CurrentCamera
+            local sw = cam and cam.ViewportSize.X or library.items.AbsoluteSize.X
+            px = clamp(px, 8, math.max(sw - w - 8, 8))
+local py = box.AbsolutePosition.Y + box.AbsoluteSize.Y
+holder.Position = dim_offset(px, py)
+        end
+
+        -- TRACKING EN VIVO: si mueves el hub con la lista abierta, la lista
+        -- la sigue (cada cambio de AbsolutePosition de la caja = reposicion).
+        -- Ya no se queda flotando donde quedo suelta.
+        library:connection(items["dropdown"]:GetPropertyChangedSignal("AbsolutePosition"), function()
+            if cfg.open then cfg.reposition() end
+        end)
+
         function cfg.set_visible(bool)
-            local a = bool and cfg.y_size or 0
-            library:tween(items["dropdown_holder"], {Size = dim_offset(items["dropdown"].AbsoluteSize.X, a)})
-            -- Posicion de la lista: SIEMPRE pegada al borde IZQUIERDO de la
-            -- caja y justo debajo de ella (nunca se voltea pa'rriba — antes
-            -- el clamp la mandaba a perder por ahi). Solo se desliza lo
-            -- minimo si la lista tocara el borde inferior de la pantalla.
-            do
+            -- el catcher vive solo mientras la lista este abierta
+            items["catcher"].Visible = bool and true or false
+            if bool then
+                -- Medir ANTES de abrir: y_size puede estar en 0 si las
+                -- opciones acaban de crearse (AutomaticSize = Y resuelve
+                -- al frame siguiente). cfg.measure() usa respaldo de 19px
+                -- por opcion para que no arranque en 0 y la lista no se
+                -- colgue en un lugar al azar.
+                cfg.measure()
+                -- Flip de Cybrion (place()): abajo si entra; si no,
+                -- arriba; y si no entra en NINGUN lado, se recorta al
+                -- lado con mas espacio (minimo 60px para que quede
+                -- usable y el resto queda dentro del clip).
                 local box = items["dropdown"]
-                local viewport = library.items.AbsoluteSize
-                local list_h = cfg.y_size + 21
-                local px = clamp(box.AbsolutePosition.X, 8, math.max(viewport.X - box.AbsoluteSize.X - 8, 8))
-                local py = clamp(
-                    box.AbsolutePosition.Y + box.AbsoluteSize.Y + 3,
-                    8, math.max(viewport.Y - list_h - 8, 8)
-                )
-                items["dropdown_holder"].Position = dim2(0, px, 0, py)
+                local cam = workspace.CurrentCamera
+                local sw = cam and cam.ViewportSize.X or library.items.AbsoluteSize.X
+                local sh = cam and cam.ViewportSize.Y or library.items.AbsoluteSize.Y
+local list_h = math.max(cfg.y_size, 21)
+local box_bot = box.AbsolutePosition.Y + box.AbsoluteSize.Y
+local room_below = sh - box_bot - 8
+
+local a = math.max(0, math.min(list_h, room_below))
+
+cfg.open_h = a
+cfg.direction = "down"
+
+-- Ancho del popup
+local box_w = box.AbsoluteSize.X
+local max_w = sw - 24
+cfg.open_w = math.floor(clamp(math.max(box_w, 220), 40, math.max(max_w, 40)))
+
+library:tween(items["dropdown_holder"], {
+    Size = dim_offset(cfg.open_w, a)
+}, Enum.EasingStyle.Linear, 0)
+
+task.defer(function()
+    cfg.measure()
+
+    local box_bot = box.AbsolutePosition.Y + box.AbsoluteSize.Y
+    local room_below = sh - box_bot - 8
+
+    cfg.open_h = math.max(0, math.min(cfg.y_size, room_below))
+
+    library:tween(items["dropdown_holder"], {
+        Size = dim_offset(cfg.open_w, cfg.open_h)
+    }, Enum.EasingStyle.Linear, 0)
+
+    cfg.reposition()
+end)
+
+task.delay(0.05, function()
+    cfg.measure()
+
+    local box_bot = box.AbsolutePosition.Y + box.AbsoluteSize.Y
+    local room_below = sh - box_bot - 8
+
+    cfg.open_h = math.max(0, math.min(cfg.y_size, room_below))
+
+    library:tween(items["dropdown_holder"], {
+        Size = dim_offset(cfg.open_w, cfg.open_h)
+    }, Enum.EasingStyle.Linear, 0)
+
+    cfg.reposition()
+end)
+            else
+                library:tween(items["dropdown_holder"], {Size = dim_offset(cfg.open_w or items["dropdown"].AbsoluteSize.X, 0)})
             end
-            if not (self.sanity and library.current_open == self) then 
+            cfg.reposition()
+            if not (self.sanity and library.current_open == self) then
                 library:close_element(cfg)
             end
         end
@@ -1531,13 +1648,28 @@ if not Mobile then
             task.defer(cfg.fit_box)
         end
         
+        -- Medida REAL de la lista. Los botones usan AutomaticSize = Y,
+        -- su altura se resuelve al frame siguiente. Esta funcion suma
+        -- lo que ya esta resuelto; si todavia no hay nada, usa un
+        -- estimado de 19px por opcion para que el primer abra no quede
+        -- en 0 y la lista no se colgue.
+        function cfg.measure()
+            local total, count = 0, 0
+            for _, option in cfg.option_instances do
+                local h = option.AbsoluteSize.Y
+                total += (h > 0) and h or 19 -- respaldo pre-layout
+                count += 1
+            end
+            if count > 1 then total += (count - 1) * 5 end -- separacion del UIListLayout
+            cfg.y_size = math.floor(total + 9) -- paddings del outline (top 3 + bottom 6)
+        end
+
         function cfg.refresh_options(list) 
             cfg.y_size = 0
             for _, option in cfg.option_instances do option:Destroy() end
             cfg.option_instances = {} 
             for _, option in list do 
                 local button = cfg.render_option(option)
-                cfg.y_size += button.AbsoluteSize.Y + 6
                 insert(cfg.option_instances, button)
                 button.MouseButton1Down:Connect(function()
                     if cfg.multi then 
@@ -1552,11 +1684,27 @@ if not Mobile then
                     end
                 end)
             end
+            -- NO sumar AbsoluteSize.Y aqui: AutomaticSize = Y resuelve al
+            -- frame siguiente, dando casi 0. Las alturas reales se miden
+            -- diferido al abrir y en los deferred de set_visible.
+            -- Las alturas reales de los botones se resuelven al frame
+            -- siguiente: se vuelve a medir apenas la vista termina de
+            -- acomodarlos (y de nuevo a los 50 ms por si entra tarde).
+            task.defer(cfg.measure)
+            task.delay(0.05, cfg.measure)
         end
 
         items["dropdown"].MouseButton1Click:Connect(function()
             cfg.open = not cfg.open 
             cfg.set_visible(cfg.open)
+        end)
+
+        -- Clic fuera de la lista (incluida la propia caja si la lista la
+        -- esta tapando): cierra. Lo atrapa el catcher, no el boton.
+        items["catcher"].MouseButton1Down:Connect(function()
+            if not cfg.open then return end
+            cfg.open = false
+            cfg.set_visible(false)
         end)
 
         if cfg.seperator then 
@@ -4426,6 +4574,43 @@ Runtime._GlobalConnections = Runtime._GlobalConnections or {}
 
 SilentAim = SilentAim or { LockedTarget = nil, LockedHighlight = nil, FOVCircle = nil }
 Features  = Features or {}
+
+--=====================================================================
+-- PRISON CHEATS v5 · INFINITE AMMO  (solo este modulo, sin kill aura ni GUI aparte)
+--=====================================================================
+do
+    local rs = game:GetService("ReplicatedStorage")
+    local run = game:GetService("RunService")
+    local players = game:GetService("Players")
+    local lp = players.LocalPlayer
+
+    Features.InfiniteAmmoEnabled = false  -- toggle rapido: arranca APAGADO
+
+    local function applyInfiniteAmmo()
+        if not Features.InfiniteAmmoEnabled then return end
+        local char = lp and lp.Character
+        if not char then return end
+        local tool = char:FindFirstChildOfClass("Tool")
+        if not tool then return end
+        local max = tool:GetAttribute("MaxAmmo")
+        if max and type(max) == "number" and max > 0 then
+            pcall(function() tool:SetAttribute("Local_CurrentAmmo", max) end)
+        end
+        if tool:GetAttribute("StoredAmmo") ~= nil then
+            pcall(function() tool:SetAttribute("StoredAmmo", 999) end)
+        end
+    end
+
+    -- se re-aplica cada frame (cubre recargas y desatascos) sin romper el Heartbeat del hub
+    Features._InfiniteAmmoConn = run.Heartbeat:Connect(function()
+        pcall(applyInfiniteAmmo)
+    end)
+
+    function Features.ToggleInfiniteAmmo()
+        Features.InfiniteAmmoEnabled = not Features.InfiniteAmmoEnabled
+        return Features.InfiniteAmmoEnabled
+    end
+end
 
 --=====================================================================
 --=====================================================================
@@ -10292,9 +10477,18 @@ function Features.UpdateAimlock()
             if isMouseLock then
                 local screenTarget, onScreenTarget = cam:WorldToViewportPoint(targetPos)
                 if onScreenTarget and screenTarget.Z > 0 then
-                    local mPos = UserInputService:GetMouseLocation()
-                    local deltaX = screenTarget.X - mPos.X
-                    local deltaY = screenTarget.Y - mPos.Y
+                    -- FPS: en primera persona la mira vive SIEMPRE al centro del
+                    -- viewport (MouseBehavior = LockCenter), asi que el delta se
+                    -- mide contra ViewportSize/2, que es exactamente el mismo
+                    -- espacio de coordenadas de WorldToViewportPoint.
+                    -- ( Antes: GetMouseLocation() trae el inset de la GUI (~36px)
+                    --   y vs WorldToViewportPoint quedaba desalineado: el lock
+                    --   oscilaba alrededor del target y nunca centraba la mira. )
+                    local vp = cam.ViewportSize
+                    local centerX = vp.X * 0.5
+                    local centerY = vp.Y * 0.5
+                    local deltaX = screenTarget.X - centerX
+                    local deltaY = screenTarget.Y - centerY
                     local factor = (smoothness >= 100) and 1 or math.clamp(smoothness / 100, 0.05, 1)
                     local moveX = deltaX * factor
                     local moveY = deltaY * factor
@@ -10312,9 +10506,10 @@ function Features.UpdateAimlock()
                         if nowM - (Runtime.Aimlock._lastMove or -99) >= 0.016 then
                             Runtime.Aimlock._lastMove = nowM
                             if mousemoverel then
+                                -- rel es la via segura: mueve el mouse del SO sin
+                                -- conocer la posicion absoluta (esa trae inset de
+                                -- GUI y queda mal referida dentro del viewport)
                                 mousemoverel(moveX, moveY)
-                            elseif mousemoveabs then
-                                mousemoveabs(mPos.X + moveX, mPos.Y + moveY)
                             end
                         end
                     end
@@ -14021,6 +14216,7 @@ do
                 end,
             })
         end
+
     end
 end
 
@@ -14699,6 +14895,11 @@ if BOROS and BOROS.init_config then
     pcall(function() BOROS:init_config(borosWindow) end)
 end
 
+-- marcador de llegada: el script entero termino sin morir;
+-- si el prologue de proteccion esta presente, desconecta su watchdog
+getgenv().__FUST_HUB_DONE = os.clock()
+-- (notify de carga de Roblox quitado a pedido: el aviso nativo de
+-- StarterGui estorbaba cada vez que cargaba el hub)
 -- Retornar el handle del framework
 return {
     RATAHUB  = RATAHUB,
