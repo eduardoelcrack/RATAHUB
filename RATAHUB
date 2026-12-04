@@ -580,13 +580,17 @@ if not Mobile then
         -- Sin esto, re-ejecutar el script dejaba el FXGui viejo con el dim o
         -- el weather prendidos, pegado bajo el menu nuevo.
         pcall(function()
+            if getgenv().RATAHUB_FXStep then
+                getgenv().RATAHUB_FXStep:Disconnect()
+                getgenv().RATAHUB_FXStep = nil
+            end
             if getgenv().RATAHUB_FXGui then
                 getgenv().RATAHUB_FXGui:Destroy()
                 getgenv().RATAHUB_FXGui = nil
             end
         end)
         for index, connection in library.connections do 
-            connection:Disconnect() 
+            pcall(function() connection:Disconnect() end)
             connection = nil 
         end
         library = nil 
@@ -1368,7 +1372,7 @@ if not Mobile then
             seperator = options.seperator or options.Seperator or false;
         }   
 
-        cfg.default = options.default or (cfg.multi and {cfg.items[1]}) or cfg.items[1] or "None"
+        cfg.default = options.default or (cfg.multi and {cfg.options[1]}) or cfg.options[1] or "None"
         flags[cfg.flag] = cfg.default
 
         local items = cfg.items; do 
@@ -1416,7 +1420,7 @@ if not Mobile then
                 AutoButtonColor = false; AnchorPoint = vec2(1, 0);
                 Parent = items["right_components"]; Name = "\0";
                 Position = dim2(1, 0, 0, 0); Size = dim2(0, cfg.width, 0, 16);
-                BorderSizePixel = 0; TextSize = 14;
+                ClipsDescendants = true; BorderSizePixel = 0; TextSize = 14;
                 BackgroundColor3 = rgb(33, 33, 35)
             });
             library:create("UICorner", { Parent = items["dropdown"]; CornerRadius = dim(0, 4) });
@@ -1425,7 +1429,8 @@ if not Mobile then
                 FontFace = fonts.small; TextColor3 = rgb(86, 86, 87);
                 BorderColor3 = rgb(0, 0, 0); Text = "...";
                 Parent = items["dropdown"]; Name = "\0";
-                Size = dim2(1, -26, 1, 0); BorderSizePixel = 0;
+                Size = dim2(1, -22, 1, 0); BorderSizePixel = 0;
+                TextTruncate = Enum.TextTruncate.AtEnd;
                 BackgroundTransparency = 1; TextXAlignment = Enum.TextXAlignment.Left;
                 TextScaled = true; TextSize = 14; BackgroundColor3 = rgb(255, 255, 255)
             });
@@ -1475,7 +1480,7 @@ if not Mobile then
 
             items["dropdown_holder"] = library:create("Frame", {
                 BorderColor3 = rgb(0, 0, 0); Parent = library["items"];
-                Name = "\0"; Visible = true; BackgroundTransparency = 1;
+                Name = "\0"; Visible = false; BackgroundTransparency = 1;
                 Size = dim2(0, 0, 0, 0); BorderSizePixel = 0;
                 BackgroundColor3 = rgb(0, 0, 0); ZIndex = 500;
             });
@@ -1483,20 +1488,28 @@ if not Mobile then
                 Parent = items["dropdown_holder"]; Size = dim2(1, 0, 1, 0);
                 ClipsDescendants = true; BorderColor3 = rgb(0, 0, 0);
                 BorderSizePixel = 0; BackgroundColor3 = rgb(33, 33, 35);
-                ZIndex = 10;
+                ZIndex = 501;
             });
-            library:create("UIPadding", { PaddingBottom = dim(0, 6); PaddingTop = dim(0, 3); PaddingLeft = dim(0, 3); Parent = items["outline"] });
-            library:create("UIListLayout", { Parent = items["outline"]; Padding = dim(0, 5); SortOrder = Enum.SortOrder.LayoutOrder });
             library:create("UICorner", { Parent = items["outline"]; CornerRadius = dim(0, 4) });
+            library:create("UIStroke", { Color = rgb(52, 52, 58); Parent = items["outline"]; Thickness = 1; ApplyStrokeMode = Enum.ApplyStrokeMode.Border });
+
+            items["scroll"] = library:create("ScrollingFrame", {
+                Parent = items["outline"]; Size = dim2(1, 0, 1, 0);
+                BackgroundTransparency = 1; BorderSizePixel = 0;
+                ScrollBarThickness = 0; ScrollBarImageColor3 = rgb(86, 86, 87);
+                CanvasSize = dim2(0, 0, 0, 0); AutomaticCanvasSize = Enum.AutomaticSize.Y;
+                ScrollingEnabled = false; ZIndex = 502;
+                TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png";
+                BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png";
+            });
+            library:create("UIPadding", { PaddingBottom = dim(0, 6); PaddingTop = dim(0, 3); PaddingLeft = dim(0, 3); PaddingRight = dim(0, 3); Parent = items["scroll"] });
+            library:create("UIListLayout", { Parent = items["scroll"]; Padding = dim(0, 5); SortOrder = Enum.SortOrder.LayoutOrder });
 
             -- "Catcher": boton invisible a pantalla completa DEBAJO del
             -- holder (ZIndex 499 < 500; el gui de items es Global, con lo
             -- que le gana a todo el contenido del menu pero pierde contra
             -- la lista). Con la lista abierta se hace Visible y se come el
-            -- PRIMER clic que caiga fuera de la lista: antes ese clic
-            -- dejaba la lista colgada eterna, o si la lista tapaba su
-            -- propia caja, el clic rebotaba y hacia seleccionar opciones
-            -- al aire ("bugeada").
+            -- PRIMER clic que caiga fuera de la lista.
             items["catcher"] = library:create("TextButton", {
                 Parent = library["items"]; Name = "DropdownCatcher";
                 Text = ""; BackgroundTransparency = 1;
@@ -1508,121 +1521,154 @@ if not Mobile then
 
         function cfg.render_option(text)
             local button = library:create("TextButton", {
-                FontFace = fonts.small; TextColor3 = rgb(72, 72, 73);
+                FontFace = fonts.small; TextColor3 = rgb(140, 140, 145);
                 BorderColor3 = rgb(0, 0, 0); Text = text;
-                Parent = items["outline"]; Name = "\0";
-                Size = dim2(1, -12, 0, 0); BackgroundTransparency = 1;
+                Parent = items["scroll"]; Name = "\0";
+                Size = dim2(1, -6, 0, 0); BackgroundTransparency = 1;
                 TextXAlignment = Enum.TextXAlignment.Left; BorderSizePixel = 0;
                 TextTruncate = Enum.TextTruncate.AtEnd;
                 AutomaticSize = Enum.AutomaticSize.Y; TextSize = 14;
-                BackgroundColor3 = rgb(255, 255, 255); ZIndex = 10;
+                BackgroundColor3 = rgb(255, 255, 255); ZIndex = 503;
             }); library:apply_theme(button, "accent", "TextColor3");
             library:create("UIPadding", { Parent = button; PaddingTop = dim(0, 1); PaddingRight = dim(0, 5); PaddingLeft = dim(0, 5) });
             return button
         end
+
+        local function get_screen_bounds()
+            local gui = library and library["items"]
+            local gui_pos = gui and gui.AbsolutePosition or vec2(0, 0)
+            local gui_size = gui and gui.AbsoluteSize or vec2(0, 0)
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize
+            local sw = (gui_size.X > 0 and gui_size.X) or (vp and vp.X) or 1280
+            local sh = (gui_size.Y > 0 and gui_size.Y) or (vp and vp.Y) or 720
+            return gui_pos, sw, sh
+        end
         
-        -- Posicion de la lista, estilo Cybrion (place()): abajo pegada a
-        -- la caja cuando entra; si no, ARRIBA anclada al borde superior
-        -- de la caja (se despliega desde la caja, no pegada al tope de
-        -- la pantalla); y si no entra en ningun lado, recortada al lado
-        -- con mas espacio. Alineado por el borde DERECHO de la caja.
+        local open_token = 0
+        local MAX_POPUP_H = 260
+        local POPUP_GAP = 5
+
+        -- Posicion de la lista: abajo separada POPUP_GAP de la caja cuando entra;
+        -- si no, ARRIBA separada POPUP_GAP del borde superior de la caja; y si no
+        -- entra en ningun lado, recortada al lado con mas espacio. Alineado por el
+        -- borde DERECHO de la caja y compensando el IgnoreGuiInset del ScreenGui.
         function cfg.reposition()
             local box = items["dropdown"]
             local holder = items["dropdown_holder"]
-            -- Cybrion (place()): el popup se alinea por su borde DERECHO
-            -- contra el borde derecho de la caja.
-            -- box tiene AnchorPoint (1,0), con lo que AbsolutePosition.X
-            -- YA ES el borde derecho de la caja. No sumar AbsoluteSize.X.
+            if not (box and box.Parent and holder) then return end
+
+            local gui_pos, sw, sh = get_screen_bounds()
+            local left_bound = gui_pos.X
+            local right_bound = gui_pos.X + sw
+            local top_bound = gui_pos.Y
+            local bot_bound = gui_pos.Y + sh
+
             local right_edge = box.AbsolutePosition.X + box.AbsoluteSize.X
             local w = cfg.open_w or holder.AbsoluteSize.X
             if w <= 0 then w = box.AbsoluteSize.X end
-            local px = right_edge - w
-            -- clamp simple dentro de la pantalla (viewport de la camara)
-            local cam = workspace.CurrentCamera
-            local sw = cam and cam.ViewportSize.X or library.items.AbsoluteSize.X
-            px = clamp(px, 8, math.max(sw - w - 8, 8))
-local py = box.AbsolutePosition.Y + box.AbsoluteSize.Y
-holder.Position = dim_offset(px, py)
+            local px = clamp(right_edge - w, left_bound + 8, math.max(right_bound - w - 8, left_bound + 8))
+
+            local h = cfg.open_h or holder.AbsoluteSize.Y
+            if h <= 0 then h = 24 end
+            local py
+            if cfg.direction == "up" then
+                py = box.AbsolutePosition.Y - h - POPUP_GAP
+            else
+                py = box.AbsolutePosition.Y + box.AbsoluteSize.Y + POPUP_GAP
+            end
+            py = clamp(py, top_bound + 8, math.max(bot_bound - h - 8, top_bound + 8))
+
+            holder.Position = dim_offset(px - gui_pos.X, py - gui_pos.Y)
         end
 
         -- TRACKING EN VIVO: si mueves el hub con la lista abierta, la lista
         -- la sigue (cada cambio de AbsolutePosition de la caja = reposicion).
-        -- Ya no se queda flotando donde quedo suelta.
         library:connection(items["dropdown"]:GetPropertyChangedSignal("AbsolutePosition"), function()
             if cfg.open then cfg.reposition() end
         end)
 
+        local function compute_popup_layout()
+            cfg.measure()
+            local box = items["dropdown"]
+            local gui_pos, sw, sh = get_screen_bounds()
+            local top_bound = gui_pos.Y
+            local bot_bound = gui_pos.Y + sh
+            local list_h = math.max(cfg.y_size, 24)
+            local box_top = box.AbsolutePosition.Y
+            local box_bot = box_top + box.AbsoluteSize.Y
+            local room_below = math.max((bot_bound - 8) - (box_bot + POPUP_GAP), 0)
+            local room_above = math.max((box_top - POPUP_GAP) - (top_bound + 8), 0)
+            local desired_h = math.min(list_h, MAX_POPUP_H)
+            local a, direction
+            if desired_h <= room_below then
+                a, direction = desired_h, "down"
+            elseif desired_h <= room_above then
+                a, direction = desired_h, "up"
+            elseif room_below >= room_above then
+                a, direction = math.min(list_h, math.max(room_below, 60)), "down"
+            else
+                a, direction = math.min(list_h, math.max(room_above, 60)), "up"
+            end
+            local box_w = box.AbsoluteSize.X
+            local max_w = sw - 24
+            local w = math.floor(clamp(math.max(box_w, 220), 40, math.max(max_w, 40)))
+            return a, direction, w, (list_h > a)
+        end
+
         function cfg.set_visible(bool)
-            -- el catcher vive solo mientras la lista este abierta
+            open_token += 1
+            local my_token = open_token
             items["catcher"].Visible = bool and true or false
             if bool then
-                -- Medir ANTES de abrir: y_size puede estar en 0 si las
-                -- opciones acaban de crearse (AutomaticSize = Y resuelve
-                -- al frame siguiente). cfg.measure() usa respaldo de 19px
-                -- por opcion para que no arranque en 0 y la lista no se
-                -- colgue en un lugar al azar.
-                cfg.measure()
-                -- Flip de Cybrion (place()): abajo si entra; si no,
-                -- arriba; y si no entra en NINGUN lado, se recorta al
-                -- lado con mas espacio (minimo 60px para que quede
-                -- usable y el resto queda dentro del clip).
-                local box = items["dropdown"]
-                local cam = workspace.CurrentCamera
-                local sw = cam and cam.ViewportSize.X or library.items.AbsoluteSize.X
-                local sh = cam and cam.ViewportSize.Y or library.items.AbsoluteSize.Y
-local list_h = math.max(cfg.y_size, 21)
-local box_bot = box.AbsolutePosition.Y + box.AbsoluteSize.Y
-local room_below = sh - box_bot - 8
+                local a, direction, w, needs_scroll = compute_popup_layout()
+                cfg.open_h = a
+                cfg.direction = direction
+                cfg.open_w = w
+                items["scroll"].ScrollingEnabled = needs_scroll
+                items["scroll"].ScrollBarThickness = needs_scroll and 2 or 0
+                items["scroll"].CanvasPosition = Vector2.new(0, 0)
+                items["dropdown_holder"].Visible = true
+                cfg.reposition()
+                items["dropdown_holder"].Size = dim_offset(w, 0)
+                library:tween(items["dropdown_holder"], {Size = dim_offset(w, a)}, Enum.EasingStyle.Quad, 0.14)
 
-local a = math.max(0, math.min(list_h, room_below))
+                local function sync_after_layout()
+                    if not cfg.open or open_token ~= my_token then return end
+                    local na, ndir, nw, nscroll = compute_popup_layout()
+                    cfg.open_h = na
+                    cfg.direction = ndir
+                    cfg.open_w = nw
+                    items["scroll"].ScrollingEnabled = nscroll
+                    items["scroll"].ScrollBarThickness = nscroll and 2 or 0
+                    cfg.reposition()
+                    if math.abs(na - a) > 1 or nw ~= w then
+                        a, w = na, nw
+                        library:tween(items["dropdown_holder"], {Size = dim_offset(nw, na)}, Enum.EasingStyle.Quad, 0.08)
+                    end
+                end
+                task.defer(sync_after_layout)
+                task.delay(0.06, sync_after_layout)
+                task.delay(0.15, function()
+                    if cfg.open and open_token == my_token and items["dropdown_holder"] then
+                        items["dropdown_holder"].Size = dim_offset(cfg.open_w, cfg.open_h)
+                    end
+                end)
 
-cfg.open_h = a
-cfg.direction = "down"
-
--- Ancho del popup
-local box_w = box.AbsoluteSize.X
-local max_w = sw - 24
-cfg.open_w = math.floor(clamp(math.max(box_w, 220), 40, math.max(max_w, 40)))
-
-library:tween(items["dropdown_holder"], {
-    Size = dim_offset(cfg.open_w, a)
-}, Enum.EasingStyle.Linear, 0)
-
-task.defer(function()
-    cfg.measure()
-
-    local box_bot = box.AbsolutePosition.Y + box.AbsoluteSize.Y
-    local room_below = sh - box_bot - 8
-
-    cfg.open_h = math.max(0, math.min(cfg.y_size, room_below))
-
-    library:tween(items["dropdown_holder"], {
-        Size = dim_offset(cfg.open_w, cfg.open_h)
-    }, Enum.EasingStyle.Linear, 0)
-
-    cfg.reposition()
-end)
-
-task.delay(0.05, function()
-    cfg.measure()
-
-    local box_bot = box.AbsolutePosition.Y + box.AbsoluteSize.Y
-    local room_below = sh - box_bot - 8
-
-    cfg.open_h = math.max(0, math.min(cfg.y_size, room_below))
-
-    library:tween(items["dropdown_holder"], {
-        Size = dim_offset(cfg.open_w, cfg.open_h)
-    }, Enum.EasingStyle.Linear, 0)
-
-    cfg.reposition()
-end)
+                if not (self.sanity and library.current_open == self) then
+                    library:close_element(cfg)
+                end
             else
-                library:tween(items["dropdown_holder"], {Size = dim_offset(cfg.open_w or items["dropdown"].AbsoluteSize.X, 0)})
-            end
-            cfg.reposition()
-            if not (self.sanity and library.current_open == self) then
-                library:close_element(cfg)
+                local w = cfg.open_w or items["dropdown"].AbsoluteSize.X
+                library:tween(items["dropdown_holder"], {Size = dim_offset(w, 0)}, Enum.EasingStyle.Quad, 0.12)
+                task.delay(0.13, function()
+                    if open_token == my_token and not cfg.open and items["dropdown_holder"] then
+                        items["dropdown_holder"].Visible = false
+                    end
+                end)
+                if library.current_open == cfg then
+                    library.current_open = nil
+                end
             end
         end
         
@@ -1632,11 +1678,16 @@ end)
             for _, option in cfg.option_instances do 
                 if option.Text == value or (isTable and find(value, option.Text)) then 
                     insert(selected, option.Text)
-                    cfg.multi_items = selected
                     option.TextColor3 = themes.preset.accent
                 else
-                    option.TextColor3 = rgb(72, 72, 73)
+                    option.TextColor3 = rgb(140, 140, 145)
                 end
+            end
+            if isTable then
+                cfg.multi_items = selected
+            else
+                cfg.value = selected[1]
+                cfg.multi_items = selected
             end
             items["sub_text"].Text = isTable and concat(selected, ", ") or selected[1] or ""
             flags[cfg.flag] = isTable and selected or selected[1]
@@ -1649,19 +1700,16 @@ end)
         end
         
         -- Medida REAL de la lista. Los botones usan AutomaticSize = Y,
-        -- su altura se resuelve al frame siguiente. Esta funcion suma
-        -- lo que ya esta resuelto; si todavia no hay nada, usa un
-        -- estimado de 19px por opcion para que el primer abra no quede
-        -- en 0 y la lista no se colgue.
+        -- su altura se resuelve al frame siguiente.
         function cfg.measure()
             local total, count = 0, 0
             for _, option in cfg.option_instances do
                 local h = option.AbsoluteSize.Y
-                total += (h > 0) and h or 19 -- respaldo pre-layout
+                total += (h > 0) and h or 15 -- respaldo pre-layout (14px texto + 1px padding)
                 count += 1
             end
             if count > 1 then total += (count - 1) * 5 end -- separacion del UIListLayout
-            cfg.y_size = math.floor(total + 9) -- paddings del outline (top 3 + bottom 6)
+            cfg.y_size = math.floor(total + 9) -- paddings del scroll (top 3 + bottom 6)
         end
 
         function cfg.refresh_options(list) 
@@ -1671,25 +1719,19 @@ end)
             for _, option in list do 
                 local button = cfg.render_option(option)
                 insert(cfg.option_instances, button)
-                button.MouseButton1Down:Connect(function()
+                button.MouseButton1Click:Connect(function()
                     if cfg.multi then 
                         local selected_index = find(cfg.multi_items, button.Text)
                         if selected_index then remove(cfg.multi_items, selected_index)
                         else insert(cfg.multi_items, button.Text) end
                         cfg.set(cfg.multi_items) 				
                     else 
+                        cfg.open = false
                         cfg.set_visible(false)
-                        cfg.open = false 
                         cfg.set(button.Text)
                     end
                 end)
             end
-            -- NO sumar AbsoluteSize.Y aqui: AutomaticSize = Y resuelve al
-            -- frame siguiente, dando casi 0. Las alturas reales se miden
-            -- diferido al abrir y en los deferred de set_visible.
-            -- Las alturas reales de los botones se resuelven al frame
-            -- siguiente: se vuelve a medir apenas la vista termina de
-            -- acomodarlos (y de nuevo a los 50 ms por si entra tarde).
             task.defer(cfg.measure)
             task.delay(0.05, cfg.measure)
         end
@@ -1989,7 +2031,7 @@ end)
             cfg.set_visible(cfg.open)            
         end)
 
-        uis.InputChanged:Connect(function(input)
+        library:connection(uis.InputChanged, function(input)
             if (dragging_sat or dragging_hue or dragging_alpha) and input.UserInputType == Enum.UserInputType.MouseMovement then
                 cfg.update_color() 
             end
@@ -2998,6 +3040,7 @@ end)
             FX.step = run_service.RenderStepped:Connect(function(deltaTime)
                 pcall(step_backdrop, deltaTime)
             end)
+            getgenv().RATAHUB_FXStep = FX.step
         end
 
         local function refresh_backdrop()
@@ -3024,6 +3067,7 @@ end)
             elseif FX.step then
                 pcall(function() FX.step:Disconnect() end)
                 FX.step = nil
+                getgenv().RATAHUB_FXStep = nil
             end
         end
 
@@ -3227,7 +3271,7 @@ end)
         -- el gui del FX arranca Enabled = false y no cuesta nada).
         pcall(refresh_backdrop)
 
-        section2:keybind({name = "Menu Bind", key = Enum.KeyCode.Insert, callback = function(bool) window.toggle_menu(bool) end, seperator = true, default = true})
+        section2:keybind({name = "Menu Bind", key = Enum.KeyCode.K, callback = function(bool) window.toggle_menu(bool) end, seperator = true, default = true})
     end
 
     function notifications:refresh_notifs() 
@@ -4469,7 +4513,7 @@ local Config = {
     },
     Settings = {
         TargetInfo = { Enabled = true, Distance = true, Weapon = true, Target = true, Team = true },
-        Watermark  = { Enabled = true, FPS = true, Ping = true, Time = true, Players = true, Draggable = false },
+        Watermark  = { Enabled = true, FPS = true, Ping = true, Time = true, Players = true, Draggable = false, Transparency = 0 },
         Menu = { ToggleKeybind = "K" },
         -- Que diseno del HUD hay puesto (1..5). OJO: esto es Config.Settings,
         -- NO Controls.Settings (que es otra tabla distinta, la de los widgets).
@@ -4511,16 +4555,46 @@ do
         pcall(prev)
         rawset(_G, "__RATAHUB_V5_CLEANUP", nil)
     end
-    -- borra tambien cualquier GUI/Drawing que haya dejado la ejecucion previa
     pcall(function()
-        for _, g in ipairs(game:GetService("CoreGui"):GetDescendants()) do
-            if g:IsA("ScreenGui") and type(g.Name) == "string"
-                and (g.Name:sub(1, 8) == "RATAHUB" or g.Name:sub(1, 7) == "BorosUI") then
-                pcall(function() g:Destroy() end)
+        if getgenv().RATAHUB_InfiniteAmmoConn then
+            getgenv().RATAHUB_InfiniteAmmoConn:Disconnect()
+            getgenv().RATAHUB_InfiniteAmmoConn = nil
+        end
+        if getgenv().RATAHUB_FXStep then
+            getgenv().RATAHUB_FXStep:Disconnect()
+            getgenv().RATAHUB_FXStep = nil
+        end
+        if getgenv().RATAHUB_FXGui then
+            getgenv().RATAHUB_FXGui:Destroy()
+            getgenv().RATAHUB_FXGui = nil
+        end
+        if getgenv().RATAHUB_NotifyGui then
+            getgenv().RATAHUB_NotifyGui:Destroy()
+            getgenv().RATAHUB_NotifyGui = nil
+        end
+        getgenv().RATAHUB_NotifyHolder = nil
+    end)
+    -- borra tambien cualquier GUI/Drawing/Adornment que haya dejado una ejecucion previa
+    pcall(function()
+        local containers = { game:GetService("CoreGui") }
+        if type(gethui) == "function" then
+            local ok, hui = pcall(gethui)
+            if ok and hui then table.insert(containers, hui) end
+        end
+        local lp = game:GetService("Players").LocalPlayer
+        local pg = lp and lp:FindFirstChildOfClass("PlayerGui")
+        if pg then table.insert(containers, pg) end
+        for _, rootContainer in ipairs(containers) do
+            for _, g in ipairs(rootContainer:GetDescendants()) do
+                if g:IsA("ScreenGui") and type(g.Name) == "string"
+                    and (g.Name:sub(1, 8) == "RATAHUB" or g.Name:sub(1, 7) == "BorosUI") then
+                    pcall(function() g:Destroy() end)
+                end
             end
         end
         for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("Folder") and d.Name == "RATAHUB_ESP" then
+            if (d:IsA("Folder") and d.Name == "RATAHUB_ESP")
+                or (d:IsA("BoxHandleAdornment") and d.Name == "RATAHUB_HitboxBox") then
                 pcall(function() d:Destroy() end)
             end
         end
@@ -4602,9 +4676,13 @@ do
     end
 
     -- se re-aplica cada frame (cubre recargas y desatascos) sin romper el Heartbeat del hub
+    if getgenv().RATAHUB_InfiniteAmmoConn then
+        pcall(function() getgenv().RATAHUB_InfiniteAmmoConn:Disconnect() end)
+    end
     Features._InfiniteAmmoConn = run.Heartbeat:Connect(function()
         pcall(applyInfiniteAmmo)
     end)
+    getgenv().RATAHUB_InfiniteAmmoConn = Features._InfiniteAmmoConn
 
     function Features.ToggleInfiniteAmmo()
         Features.InfiniteAmmoEnabled = not Features.InfiniteAmmoEnabled
@@ -4945,14 +5023,12 @@ end
 -- anclado a la derecha con AnchorPoint (1,0) y Scale = 1, asi que Position
 -- solo NO alcanza: leer Position.X.Offset (que vale -WM_MARGIN) e ignorar el
 -- Scale = 1 mandaba el calculo al clamp y dejaba el panel fuera de pantalla.
-local wmDrag = { active = false, dragging = false, grab = Vector2.zero, origin = Vector2.zero }
+local wmDrag = { active = false, dragging = false, moved = false, grab = Vector2.zero, origin = Vector2.zero }
 
 local function placeWatermark(holder)
 	holder.Size = UDim2.fromOffset(WM_SIZE[0].X, WM_SIZE[0].Y)
-	-- Sin Active = true el Frame no recibe ningun InputBegan y no se puede
-	-- arrastrar. Los hijos (TextLabels, Frames) no lo bloquean porque no son
-	-- interactivos por defecto.
-	holder.Active = true
+	-- Active sigue a wmDrag.active: apagado = lockeado (no se mueve ni captura clics).
+	holder.Active = wmDrag.active
 
 	holder.InputBegan:Connect(function(input)
 		if not wmDrag.active then return end
@@ -4962,70 +5038,73 @@ local function placeWatermark(holder)
 		wmDrag.grab = Features.GetMouseViewportPos()
 	end)
 
-	holder.InputChanged:Connect(function(input)
+	local function endDrag()
+		wmDrag.dragging = false
+	end
+
+	-- Usar UserInputService en lugar de holder.InputChanged / holder.InputEnded:
+	-- holder.InputEnded se dispara con MouseMovement al salir del rectangulo
+	-- (el panel mide solo 48-64px de alto) y cortaba el arrastre vertical.
+	local moveConn = UserInputService.InputChanged:Connect(function(input)
 		if not (wmDrag.active and wmDrag.dragging) then return end
+		if not holder.Parent then
+			wmDrag.dragging = false
+			return
+		end
 		if input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
 		local m = Features.GetMouseViewportPos()
-		-- Se trabaja en coordenadas ABSOLUTAS de pantalla (esquina superior
-		-- izquierda) y no en offsets del UDim2, para no depender de donde este
-		-- anclado el panel.
 		local aw, ah = holder.AbsoluteSize.X, holder.AbsoluteSize.Y
-		-- Antes de que el panel termine de medirse AbsoluteSize viene en 0; se
-		-- usa el Size declarado como respaldo y, si tampoco hay, se espera al
-		-- proximo frame en vez de calcular con tamanos erroneos.
 		if aw <= 0 then aw = holder.Size.X.Offset end
 		if ah <= 0 then ah = holder.Size.Y.Offset end
 		if aw <= 0 or ah <= 0 then return end
 
+		local gp = (hudGui and hudGui.AbsolutePosition) or Vector2.zero
+		local gs = (hudGui and hudGui.AbsoluteSize) or Vector2.zero
 		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
-		local vw = (vp and vp.X) or 1920
-		local vh = (vp and vp.Y) or 1080
+		local vw = (gs.X > 0 and gs.X) or (vp and vp.X) or 1920
+		local vh = (gs.Y > 0 and gs.Y) or (vp and vp.Y) or 1080
 
 		local nx = wmDrag.origin.X + (m.X - wmDrag.grab.X)
 		local ny = wmDrag.origin.Y + (m.Y - wmDrag.grab.Y)
-		-- Se recorta a la pantalla: sin esto se puede arrastrar fuera de vista
-		-- y el watermark queda inclasificable.
-		nx = math.clamp(nx, WM_MARGIN, math.max(WM_MARGIN, vw - aw - WM_MARGIN))
-		ny = math.clamp(ny, WM_MARGIN, math.max(WM_MARGIN, vh - ah - WM_MARGIN))
+		nx = math.clamp(nx, gp.X + WM_MARGIN, math.max(gp.X + WM_MARGIN, gp.X + vw - aw - WM_MARGIN))
+		ny = math.clamp(ny, gp.Y + WM_MARGIN, math.max(gp.Y + WM_MARGIN, gp.Y + vh - ah - WM_MARGIN))
 
-		-- De coordenadas absolutas a Position: se compensa el AnchorPoint, que
-		-- es (1,0), o sea que Position marca la esquina DERECHA y hay que sumar
-		-- el ancho. Con Scale 0 la cuenta es directa y no depende de que el
-		-- panel este anclado a la derecha o a otro lado.
+		wmDrag.moved = true
 		holder.Position = UDim2.fromOffset(
-			nx + aw * holder.AnchorPoint.X,
-			ny + ah * holder.AnchorPoint.Y)
+			(nx - gp.X) + aw * holder.AnchorPoint.X,
+			(ny - gp.Y) + ah * holder.AnchorPoint.Y)
 	end)
 
-	local function endDrag()
-		wmDrag.dragging = false
-	end
-	holder.InputEnded:Connect(endDrag)
-	-- Si se suelta el mouse fuera del panel, InputEnded no llega al holder.
-	UserInputService.InputEnded:Connect(function(input)
+	local endConn = UserInputService.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then endDrag() end
 	end)
 
+	holder.Destroying:Connect(function()
+		pcall(function() moveConn:Disconnect() end)
+		pcall(function() endConn:Disconnect() end)
+	end)
+
 	local slider = makeSlider(holder, WM_SIZE[4].X, WM_Y, true)
-	-- El slider no puede mover el panel mientras es draggable: show()/hide()
-	-- escriben Position y lo devolverian a la esquina en cada update.
+	-- Si el usuario movio el watermark, show()/hide()/snap() no deben devolverlo
+	-- a la esquina original: solo muestran/ocultan en la posicion actual.
 	local rawShow, rawHide, rawSnap = slider.show, slider.hide, slider.snap
 	function slider.show()
-		if wmDrag.active then
-			if not slider.isShown() then
-				rawShow()
-			end
+		if wmDrag.active or wmDrag.moved then
+			holder.Visible = true
 			return
 		end
 		rawShow()
 	end
 	function slider.hide()
 		if wmDrag.active then return end
+		if wmDrag.moved then
+			holder.Visible = false
+			return
+		end
 		rawHide()
 	end
 	function slider.snap()
-		if wmDrag.active then
-			rawShow()
+		if wmDrag.active or wmDrag.moved then
 			return
 		end
 		rawSnap()
@@ -5034,17 +5113,30 @@ local function placeWatermark(holder)
 end
 
 -- Enciende / apaga el arrastre del watermark. Lo llama el toggle de Settings.
+-- Si se apaga despues de haberlo movido, queda bloqueado en esa nueva posicion.
 function Features.HudSetWatermarkDraggable(on)
 	wmDrag.active = on and true or false
+	local wp = Features.HudWatermarkHolder and Features.HudWatermarkHolder()
+	if wp then
+		wp.Active = wmDrag.active
+	end
 	if not wmDrag.active then
 		wmDrag.dragging = false
-		-- Al apagar el arrastre vuelve a su esquina de siempre.
-		local wp = Features.HudWatermarkHolder and Features.HudWatermarkHolder()
-		if wp then
-			wp.Position = UDim2.new(1, -WM_MARGIN, 0, WM_Y)
-		end
 	end
 	Features.HudRefresh()
+end
+
+function Features.HudSetWatermarkTransparency(val)
+	local tr = math.clamp(tonumber(val) or 0, 0, 1)
+	if Config.Settings and Config.Settings.Watermark then
+		Config.Settings.Watermark.Transparency = tr
+	end
+	local panel = Features.HudWatermarkPanel and Features.HudWatermarkPanel()
+	if panel then
+		panel.BackgroundTransparency = tr
+		local st = panel:FindFirstChildOfClass("UIStroke")
+		if st then st.Transparency = tr end
+	end
 end
 
 local function newCell(parent)
@@ -5200,6 +5292,13 @@ local function Variant1()
 		Features.HudWatermarkHolder = function()
 			return wm.holder
 		end
+		Features.HudWatermarkPanel = function()
+			return panel
+		end
+		local initTr = (Config.Settings and Config.Settings.Watermark and Config.Settings.Watermark.Transparency) or 0
+		panel.BackgroundTransparency = initTr
+		local st = panel:FindFirstChildOfClass("UIStroke")
+		if st then st.Transparency = initTr end
 
 		local dot = create("Frame", { Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(10, 11), BorderSizePixel = 0, Parent = panel })
 		corner(dot, R.Button)
@@ -5984,18 +6083,22 @@ local function watchWeaponCache(plr)
     -- el bucle) y cada invalidacion se ejecutaba dos veces.
     if not plr or _weaponWatched[plr] then return end
     _weaponWatched[plr] = true
-    pcall(function() plr.CharacterAdded:Connect(function() weaponCacheInvalidate(plr) end) end)
+    pcall(function()
+        table.insert(Runtime._GlobalConnections, plr.CharacterAdded:Connect(function() weaponCacheInvalidate(plr) end))
+    end)
     local function onBackpack()
         local bp = plr:FindFirstChildOfClass("Backpack")
         if not bp then return end
         weaponCacheInvalidate(plr)
-        pcall(function() bp.ChildAdded:Connect(function() weaponCacheInvalidate(plr) end) end)
+        pcall(function()
+            table.insert(Runtime._GlobalConnections, bp.ChildAdded:Connect(function() weaponCacheInvalidate(plr) end))
+        end)
     end
     onBackpack()
     pcall(function()
-        plr.ChildAdded:Connect(function(child)
+        table.insert(Runtime._GlobalConnections, plr.ChildAdded:Connect(function(child)
             if child:IsA("Backpack") then onBackpack() end
-        end)
+        end))
     end)
 end
 
@@ -7338,6 +7441,8 @@ local function findHitboxMesh(part)
 end
 
 -- Vacia el TextureId del Mesh y guarda el original en el cache de la parte.
+-- En Head con SpecialMesh (FileMesh de UGC), fuerza MeshType = Head para que
+-- el tamaño visual escale con Part.Size y se refleje en ESP Highlight/Chams.
 local function clearHitboxMesh(part, data)
     local mesh = findHitboxMesh(part)
     if not mesh or not data then return end
@@ -7346,12 +7451,25 @@ local function clearHitboxMesh(part, data)
     if data.TextureId == nil then
         data.TextureId = mesh.TextureId
         data.MeshRef = mesh
+        if mesh:IsA("SpecialMesh") then
+            data.MeshType = mesh.MeshType
+            data.MeshScale = mesh.Scale
+        end
     end
     -- Si el original ya era vacio no hay nada que tocar, y el segundo guard
     -- evita reescribir el mismo valor (eso marca la instancia como sucia y
     -- replica al servidor).
     if data.TextureId ~= "" and mesh.TextureId ~= "" then
         pcall(function() mesh.TextureId = "" end)
+    end
+    if part.Name == "Head" and mesh:IsA("SpecialMesh") then
+        if mesh.MeshType ~= Enum.MeshType.Head then
+            pcall(function() mesh.MeshType = Enum.MeshType.Head end)
+        end
+        local headScale = Vector3.new(1.25, 1.25, 1.25)
+        if mesh.Scale ~= headScale then
+            pcall(function() mesh.Scale = headScale end)
+        end
     end
 end
 
@@ -7365,16 +7483,30 @@ local function restoreHitboxPart(part)
     if part.Size ~= data.Size then part.Size = data.Size end
     if part.Transparency ~= data.Transparency then part.Transparency = data.Transparency end
     if part.CanCollide ~= data.CanCollide then part.CanCollide = data.CanCollide end
+    if data.Massless ~= nil and part.Massless ~= data.Massless then part.Massless = data.Massless end
     if data.Material and part.Material ~= data.Material then part.Material = data.Material end
     if data.Color and part.Color ~= data.Color then part.Color = data.Color end
-    -- La textura del avatar se devuelve aca. Si la parte ya no tiene Parent (el
-    -- jugador se fue) el Mesh tampoco existe, asi que no hay nada que hacer.
+    -- La textura y el MeshType del avatar se devuelven aca.
     local mesh = data.MeshRef
-    if mesh and data.TextureId ~= nil then
-        if mesh.Parent and mesh.TextureId ~= data.TextureId then
+    if mesh and mesh.Parent then
+        if data.TextureId ~= nil and mesh.TextureId ~= data.TextureId then
             pcall(function() mesh.TextureId = data.TextureId end)
         end
+        if mesh:IsA("SpecialMesh") then
+            if data.MeshType ~= nil and mesh.MeshType ~= data.MeshType then
+                pcall(function() mesh.MeshType = data.MeshType end)
+            end
+            if data.MeshScale ~= nil and mesh.Scale ~= data.MeshScale then
+                pcall(function() mesh.Scale = data.MeshScale end)
+            end
+        end
     end
+    if data.BoxAdornment then
+        pcall(function() data.BoxAdornment:Destroy() end)
+        data.BoxAdornment = nil
+    end
+    local leftover = part:FindFirstChild("RATAHUB_HitboxBox")
+    if leftover then pcall(function() leftover:Destroy() end) end
     pcall(function() part:SetAttribute("IsExpandedHitbox", nil) end)
 end
 Features.RestoreHitboxPart = restoreHitboxPart
@@ -7429,22 +7561,31 @@ end
 
 -- Cachea y expande una parte de TAMANO.
 local function expandHitboxPart(part, p, targetSize, transVal, neon)
-    if not Runtime.Hitbox.origs[part] then
-        Runtime.Hitbox.origs[part] = {
+    local data = Runtime.Hitbox.origs[part]
+    if not data then
+        data = {
             Size = part.Size,
             Transparency = part.Transparency,
             CanCollide = part.CanCollide,
+            Massless = part.Massless,
             Material = part.Material,
             Color = part.Color,
         }
+        Runtime.Hitbox.origs[part] = data
         pcall(function() part:SetAttribute("IsExpandedHitbox", true) end)
     end
     -- Solo si cambio: escribir el mismo valor igual marca la instancia como
     -- sucia y la replica al servidor.
     if part.Size ~= targetSize then part.Size = targetSize end
-    -- Sin esto el Color y el Neon no se ven en los avatares UGC: el Mesh con
-    -- textura manda por sobre el Color de la parte (ver clearHitboxMesh).
-    clearHitboxMesh(part, Runtime.Hitbox.origs[part])
+    -- Massless + CanCollide = false SOLO en Head: en HumanoidRootPart (raiz
+    -- de fisica del rig) poner Massless = true rompe/congela al personaje.
+    if part.Name == "Head" then
+        if not part.Massless then part.Massless = true end
+        if part.CanCollide then part.CanCollide = false end
+    end
+    -- Sin esto el Color, el Neon y el tamaño visual (en FileMesh) no se ven en
+    -- avatares UGC ni se reflejan en ESP Highlight/Chams.
+    clearHitboxMesh(part, data)
     styleHitboxPart(part, transVal, neon)
     -- SIN cambio de network ownership: ver la nota larga mas arriba. Darle la
     -- parte a su dueno hacia que el servidor re-sincronizara esa parte desde el
@@ -7522,93 +7663,40 @@ function Features.UpdateHitboxes()
     local mode        = pc.HitboxWhitelistMode or "Disabled"
     local targetSel   = pc.HitboxTarget
     local transVal    = clamp(tonumber(pc.HitboxTransparency) or 0.5, 0, 1)
-    -- Tope duro del tamano aplicado: con una Head de 30x30x30 el personaje se
-    -- mete dentro del piso y la fisica cliente se rompe (se congela).
-    local applySize   = math.clamp(tonumber(pc.HitboxSize) or 5, 1, 12)
+    -- Tope alineado con el slider (1..30). Con CanCollide = false en la parte expandida
+    -- no empuja ni atora al personaje contra el piso.
+    local applySize   = math.clamp(tonumber(pc.HitboxSize) or 5, 1, 30)
     local targetSize  = Vector3.new(applySize, applySize, applySize)
     local neon        = Color3.fromRGB(175, 25, 255)
 
     -- Restaurar SOLO si la config cambio. En el tick normal no se restaura
     -- nada (ver hitboxSignature).
-    local configChanged = restoreOnConfigChange(
-        hitboxSignature(targetPart, applySize, transVal, isEnabled))
+    restoreOnConfigChange(hitboxSignature(targetPart, applySize, transVal, isEnabled))
     if not isEnabled then return end
-
-    -- Los contadores son de UNA pasada: se ponen en cero arriba de todo y se
-    -- avisa al final SOLO si la config cambio (o sea, cuando el usuario toco
-    -- algo), no en cada tick a 10 Hz.
-    diagTot, diagChar, diagAlive, diagFilter, diagPart = 0, 0, 0, 0, 0
 
     local parts = HITBOX_PART_SETS[targetPart] or HITBOX_PART_SETS["Head"]
 
-    -- Contadores de UNA pasada, para el aviso de diagnostico.
-    --
-    -- El hitbox se probo muchas veces sin que quedara claro por que a algunos
-    -- jugadores no se les aplica. En vez de seguir adivinando, la PRIMERA vez
-    -- que corre despues de un cambio de config manda un aviso con el desglose:
-    -- cuantos jugadores hay, cuantos son validos, cuantos pasaron el filtro y
-    -- cuantas partes se encontraron de verdad. Con eso se sabe si el problema
-    -- es el filtro, el rig o la property write.
-    local diagTot, diagChar, diagAlive, diagFilter, diagPart = 0, 0, 0, 0, 0
-    local function diagBump(key)
-        if key == "tot" then diagTot += 1
-        elseif key == "char" then diagChar += 1
-        elseif key == "alive" then diagAlive += 1
-        elseif key == "filter" then diagFilter += 1
-        elseif key == "part" then diagPart += 1 end
-    end
-    local function diagReport(targetPart)
-        Runtime._hitboxDiagShown = true
-        task.spawn(function()
-            task.wait(0.4)
-            pcall(function()
-                local others = math.max(diagTot - 1, 0)   -- sin contarte a vos
-                RATAHUB:Notify({
-                    Title = "Hitbox Expander",
-                    Content = ("[%s] %d others / %d with char / %d alive / "
-                        .. "%d passed filter / %d parts"):format(
-                        targetPart, others, diagChar, diagAlive, diagFilter, diagPart),
-                    Duration = 9.0,
-                })
-            end)
-        end)
-    end
-
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= player then
-            diagBump("tot")
             local char = p.Character
-            if not char then
-                -- sin personaje (cargando / muerto)
-            elseif true then
-                diagBump("char")
-                -- Humanoid desde el cache compartido (antes
-                -- FindFirstChildOfClass por jugador en cada tick de 10 Hz)
+            if char then
+                -- Humanoid desde el cache compartido
                 local hum = Features.GetHumanoidCached(p)
-                if hum and hum.Health > 0 then
-                    diagBump("alive")
-                    if Features.IsWhitelisted(p, mode, targetSel) then
-                        diagBump("filter")
-                        for _, name in ipairs(parts) do
-                            local part = char:FindFirstChild(name)
-                            if part and part:IsA("BasePart") then
-                                diagBump("part")
-                                if HITBOX_PART_MODE[name] == "size" then
-                                    expandHitboxPart(part, p, targetSize, transVal, neon)
-                                else
-                                    -- Torso: estilo solamente, nunca Size.
-                                    styleOnlyHitboxPart(part, p, transVal, neon)
-                                end
+                if hum and hum.Health > 0 and Features.IsWhitelisted(p, mode, targetSel) then
+                    for _, name in ipairs(parts) do
+                        local part = char:FindFirstChild(name)
+                        if part and part:IsA("BasePart") then
+                            if HITBOX_PART_MODE[name] == "size" then
+                                expandHitboxPart(part, p, targetSize, transVal, neon)
+                            else
+                                -- Torso: estilo solamente, nunca Size.
+                                styleOnlyHitboxPart(part, p, transVal, neon)
                             end
                         end
                     end
                 end
             end
         end
-    end
-
-    if configChanged then
-        diagReport(targetPart)
     end
 end
 
@@ -7617,6 +7705,10 @@ function Features.ToggleHitboxLoop(enable)
         pcall(function() task.cancel(Runtime.Hitbox.loop) end)
         Runtime.Hitbox.loop = nil
     end
+    if Runtime.Hitbox.stepConn then
+        pcall(function() Runtime.Hitbox.stepConn:Disconnect() end)
+        Runtime.Hitbox.stepConn = nil
+    end
     if not enable then
         Features.RestoreHitboxes()
         -- La firma se limpia para que al volver a prender el toggle no se crea
@@ -7624,6 +7716,18 @@ function Features.ToggleHitboxLoop(enable)
         hitboxClearSignature()
         return
     end
+    -- Humanoid fuerza Head.CanCollide = true en cada Stepped de fisica;
+    -- mantenerlo en false SOLO en Head evita que cabezas >= 7 choquen con
+    -- el piso/paredes sin tocar HumanoidRootPart.
+    Runtime.Hitbox.stepConn = RunService.Stepped:Connect(function()
+        if not Config.Main.Player.HitboxExpander then return end
+        for part in pairs(Runtime.Hitbox.origs) do
+            if part and part.Parent and part.Name == "Head" then
+                if part.CanCollide then part.CanCollide = false end
+                if not part.Massless then part.Massless = true end
+            end
+        end
+    end)
     Runtime.Hitbox.loop = task.spawn(function()
         while Config.Main.Player.HitboxExpander do
             -- pcall OBLIGATORIO. Sin esto, un solo error en una pasada
@@ -7718,9 +7822,25 @@ function Features.DestroyHub()
         if Runtime.ESP.objects then
             for _, entry in pairs(Runtime.ESP.objects) do
                 if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
+                if entry.chams then pcall(function() entry.chams:Destroy() end) end
                 if entry.Billboard then pcall(function() entry.Billboard:Destroy() end) end
                 if entry.Tracer then
                     pcall(function() entry.Tracer.Visible = false entry.Tracer:Remove() end)
+                end
+                if entry.Visuals then
+                    local v = entry.Visuals
+                    pcall(function() v.box:Destroy() end)
+                    pcall(function() v.boxGrad:Destroy() end)
+                    for i = 1, 8 do pcall(function() v.corners[i]:Destroy() end) end
+                    pcall(function() v.hpBar:Destroy() end)
+                    pcall(function() v.hpBack:Destroy() end)
+                    pcall(function() v.hpGrad:Destroy() end)
+                    pcall(function() v.hpTxt:Destroy() end)
+                    pcall(function() v.hpPill:Destroy() end)
+                    pcall(function() v.name:Destroy() end)
+                    pcall(function() v.weapon:Destroy() end)
+                    pcall(function() v.dist:Destroy() end)
+                    entry.Visuals = nil
                 end
             end
             table.clear(Runtime.ESP.objects)
@@ -7841,6 +7961,41 @@ function Features.DestroyHub()
             end
         end
     end)
+
+    pcall(function() Features.SetTracerTarget(false) end)
+    pcall(function()
+        local tt = Runtime.TargetTracer
+        if tt then
+            if tt.line then pcall(function() tt.line:Remove() end) end
+            tt.line = nil
+            tt.lastTarget = nil
+        end
+    end)
+    pcall(function()
+        if Features._InfiniteAmmoConn then
+            Features._InfiniteAmmoConn:Disconnect()
+            Features._InfiniteAmmoConn = nil
+        end
+        if getgenv().RATAHUB_InfiniteAmmoConn then
+            getgenv().RATAHUB_InfiniteAmmoConn:Disconnect()
+            getgenv().RATAHUB_InfiniteAmmoConn = nil
+        end
+        Features.InfiniteAmmoEnabled = false
+    end)
+    pcall(function()
+        if getgenv().RATAHUB_NotifyGui then
+            getgenv().RATAHUB_NotifyGui:Destroy()
+            getgenv().RATAHUB_NotifyGui = nil
+        end
+        getgenv().RATAHUB_NotifyHolder = nil
+    end)
+    pcall(function()
+        if getgenv().library and getgenv().library.unload_menu then
+            getgenv().library:unload_menu()
+        end
+    end)
+    rawset(_G, "__RATAHUB_V5_CLEANUP", nil)
+    getgenv().loaded = false
 
     end
 
@@ -11702,7 +11857,7 @@ end
 local function collectViaGetGc()
     local out = {}
     pcall(function()
-        for _, v in pairs(getgc(true)) do
+        for _, v in pairs(getgc(false)) do
             if type(v) == "function" then
                 local okS, src = pcall(debug.info, v, "s")
                 if okS and type(src) == "string" and src:lower():find("gun", 1, true) then
@@ -11825,19 +11980,27 @@ function Features.InstallPrisonSilentHook(allowDeepScan)
                 if target then
                     local targetPos = GetSilentAimPosition(target.Character, cfg)
                     if targetPos then
-                        -- Hit Chance: si falla se deja MIRAR_A original, asi la
-                        -- bala va hacia donde apuntaba el jugador (fallo legitimo).
+                        -- Hit Chance legitimo (como en Da Hood): las balas que fallan
+                        -- no se van a donde apunta tu mira, sino que caen alrededor
+                        -- del jugador bloqueado (dispersion de escopeta).
+                        local finalPos = targetPos
                         if rollHitChance(cfg.HitChance) then
-                            Runtime._prisonRedirects = (Runtime._prisonRedirects or 0) + 1
-                            return hooked(origin, targetPos, spread)
+                            local originVec = (typeof(origin) == "Vector3" and origin)
+                                or (typeof(origin) == "Instance" and (
+                                    (origin:IsA("BasePart") and origin.Position)
+                                    or (origin:IsA("Model") and ((origin:FindFirstChild("Head") and origin.Head.Position) or origin:GetPivot().Position))
+                                ))
+                                or (workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position)
+                            if originVec then
+                                local delta = targetPos - originVec
+                                if delta.Magnitude >= 0.01 then
+                                    local missDir = applyLegitSpread(originVec, targetPos, delta.Unit, target.Character)
+                                    finalPos = originVec + missDir * delta.Magnitude
+                                end
+                            end
                         end
                         Runtime._prisonRedirects = (Runtime._prisonRedirects or 0) + 1
-
-                        -- castRay devuelve (instancia, posicion). Se devuelve
-                        -- tal cual: lo que se cambio es el punto al que mira,
-                        -- y el juego se encarga del Raycast, del spread y del
-                        -- tracer visual.
-                        return hooked(origin, targetPos, spread)
+                        return hooked(origin, finalPos, spread)
                     end
                 end
 
@@ -14595,6 +14758,18 @@ do
             end
         end,
     })
+    Controls.Settings.Watermark.Transparency = settings:CreateSlider({
+        Name = "Transparency",
+        Range = { 0, 1 },
+        Increment = 0.05,
+        CurrentValue = W.Transparency or 0,
+        Callback = function(Value)
+            W.Transparency = Value
+            if Features.HudSetWatermarkTransparency then
+                Features.HudSetWatermarkTransparency(Value)
+            end
+        end,
+    })
 
     end
 
@@ -14604,6 +14779,14 @@ do
 
 -- La UI ya se construyo: a partir de aqui SÍ se notifica
 SUPPRESS_NOTIFY = false
+
+task.defer(function()
+    RATAHUB:Notify({
+        Title = "RATAHUB",
+        Content = "Press K to open / close the menu",
+        Duration = 4,
+    })
+end)
 
 -- Abrir solo el primer tab (Main)
 pcall(function() win:SelectFirstTab() end)
@@ -14790,6 +14973,10 @@ function Features.CleanupAll()
         pcall(function() Runtime.ESP.container:Destroy() end)
         Runtime.ESP.container = nil
     end
+    if Runtime.ESP.boxGui then
+        pcall(function() Runtime.ESP.boxGui:Destroy() end)
+        Runtime.ESP.boxGui = nil
+    end
 
     -- 4) Silent: soltar targets, highlights, circulos de FOV y locks
     for _, variant in ipairs({ "Prison", "DaHood" }) do
@@ -14871,17 +15058,30 @@ function Features.CleanupAll()
     end)
     -- Backdrop del menu (weather + dim): gui propio del Appearance FX.
     pcall(function()
+        if getgenv and getgenv().RATAHUB_FXStep then
+            getgenv().RATAHUB_FXStep:Disconnect()
+            getgenv().RATAHUB_FXStep = nil
+        end
         if getgenv and getgenv().RATAHUB_FXGui then
             getgenv().RATAHUB_FXGui:Destroy()
             getgenv().RATAHUB_FXGui = nil
         end
+        if getgenv and getgenv().RATAHUB_InfiniteAmmoConn then
+            getgenv().RATAHUB_InfiniteAmmoConn:Disconnect()
+            getgenv().RATAHUB_InfiniteAmmoConn = nil
+        end
+        if Features and Features._InfiniteAmmoConn then
+            Features._InfiniteAmmoConn:Disconnect()
+            Features._InfiniteAmmoConn = nil
+        end
     end)
 
-    -- 9) highlights de silent / aimlock que puedan haber quedado
+    -- 9) highlights de silent / aimlock y adornments de hitbox que puedan haber quedado
     pcall(function()
         for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("Highlight") and type(d.Name) == "string"
-                and (d.Name:find("ESP") or d.Name:find("Silent") or d.Name:find("Aimlock")) then
+            if (d:IsA("Highlight") and type(d.Name) == "string"
+                and (d.Name:find("ESP") or d.Name:find("Silent") or d.Name:find("Aimlock")))
+                or (d:IsA("BoxHandleAdornment") and d.Name == "RATAHUB_HitboxBox") then
                 pcall(function() d:Destroy() end)
             end
         end
