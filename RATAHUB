@@ -4464,6 +4464,8 @@ local Config = {
             LockTarget = false, LockTargetKeybind = "None",
             TargetPart = "Head",
             Prediction = false, PredictionAmount = 0.135, HitChance = 100,
+            RapidFire = false, RapidFireDelay = 0.03,
+            NoSpread = false,
             WhitelistMode = "Disabled", WhitelistTarget = "None",
             IgnoreTeams = "None", TeamCheck = false, FriendCheck = false,
             SyncESP = false,
@@ -4640,6 +4642,7 @@ local Runtime = {
     },
     LastTarget   = { player = nil, source = nil },
     DamageIndicator = { active = true, tracked = {} },
+    RapidFire    = { origs = {}, conns = {} },
     HUD          = { loop = nil },
     _hudTargetCache = { plr = nil, char = nil, hum = nil, root = nil },
     _silentHookThreads = {},
@@ -7800,6 +7803,8 @@ function Features.DestroyHub()
     pcall(function() Features.SetFOVChanger(false) end)
     pcall(function() Features.SetUnlockMaxDistance(false) end)
     pcall(function() Features.SetAntiFling(false) end)
+    pcall(function() Features.SetPrisonRapidFire(false) end)
+    pcall(function() Features.SetPrisonNoSpread(false) end)
 
     if Runtime.ESP then
         Runtime.ESP.highlightActive = false
@@ -12028,6 +12033,171 @@ end
 --   Runtime._prisonRayCalls    llamadas a castRay
 --   Runtime._prisonRedirects   de esas, las que se dirigieron al target
 
+--=====================================================================
+-- PRISON LIFE · RAPID FIRE
+--=====================================================================
+-- GunController cachea u91 = tool:GetAttributes() en onEquipped() y usa
+-- task.wait(u91.FireRate) / until not u91.AutoFire. Por eso al activar o
+-- cambiar el delay modificamos FireRate + AutoFire en todas las armas y,
+-- si hay una equipada en mano, la re-equipamos rapido para refrescar u91.
+local function isPrisonGunTool(tool)
+    if not (tool and tool:IsA("Tool")) then return false end
+    if tool:GetAttribute("ToolType") == "Gun" then return true end
+    return tool:GetAttribute("FireRate") ~= nil
+        and tool:GetAttribute("MaxAmmo") ~= nil
+        and tool:GetAttribute("Behavior") ~= "Taser"
+end
+
+local function refreshEquippedGun()
+    local char = player and player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (char and hum and hum.Health > 0) then return end
+    local equipped = char:FindFirstChildOfClass("Tool")
+    if equipped and isPrisonGunTool(equipped) then
+        pcall(function()
+            hum:UnequipTools()
+            task.defer(function()
+                if equipped.Parent and hum.Parent and hum.Health > 0 then
+                    pcall(function() hum:EquipTool(equipped) end)
+                end
+            end)
+        end)
+    end
+end
+
+local function applyPrisonGunModsToTool(tool, delayVal)
+    if not isPrisonGunTool(tool) then return false end
+    local pcfg = Config.Silent and Config.Silent.Prison
+    if not pcfg then return false end
+    local orig = Runtime.RapidFire.origs[tool]
+    if not orig then
+        orig = {
+            FireRate = tool:GetAttribute("FireRate"),
+            AutoFire = tool:GetAttribute("AutoFire"),
+            SpreadRadius = tool:GetAttribute("SpreadRadius"),
+        }
+        Runtime.RapidFire.origs[tool] = orig
+    end
+    local changed = false
+    if pcfg.RapidFire then
+        if tool:GetAttribute("FireRate") ~= delayVal then
+            pcall(function() tool:SetAttribute("FireRate", delayVal) end)
+            changed = true
+        end
+        if tool:GetAttribute("AutoFire") ~= true then
+            pcall(function() tool:SetAttribute("AutoFire", true) end)
+            changed = true
+        end
+    else
+        if orig.FireRate ~= nil and tool:GetAttribute("FireRate") ~= orig.FireRate then
+            pcall(function() tool:SetAttribute("FireRate", orig.FireRate) end)
+            changed = true
+        end
+        if orig.AutoFire ~= nil and tool:GetAttribute("AutoFire") ~= orig.AutoFire then
+            pcall(function() tool:SetAttribute("AutoFire", orig.AutoFire) end)
+            changed = true
+        end
+    end
+    if pcfg.NoSpread then
+        if orig.SpreadRadius ~= nil and tool:GetAttribute("SpreadRadius") ~= 0 then
+            pcall(function() tool:SetAttribute("SpreadRadius", 0) end)
+            changed = true
+        end
+    else
+        if orig.SpreadRadius ~= nil and tool:GetAttribute("SpreadRadius") ~= orig.SpreadRadius then
+            pcall(function() tool:SetAttribute("SpreadRadius", orig.SpreadRadius) end)
+            changed = true
+        end
+    end
+    return changed
+end
+
+function Features.UpdatePrisonRapidFire()
+    local pcfg = Config.Silent and Config.Silent.Prison
+    if not pcfg then return end
+    local delayVal = math.clamp(tonumber(pcfg.RapidFireDelay) or 0.03, 0.01, 0.5)
+    local equippedChanged = false
+
+    local char = player and player.Character
+    if char then
+        for _, child in ipairs(char:GetChildren()) do
+            if applyPrisonGunModsToTool(child, delayVal) then
+                equippedChanged = true
+            end
+        end
+    end
+    local bp = player and player:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, child in ipairs(bp:GetChildren()) do
+            applyPrisonGunModsToTool(child, delayVal)
+        end
+    end
+    if not (pcfg.RapidFire or pcfg.NoSpread) then
+        for _, c in ipairs(Runtime.RapidFire.conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        table.clear(Runtime.RapidFire.conns)
+        table.clear(Runtime.RapidFire.origs)
+    end
+    if equippedChanged then
+        refreshEquippedGun()
+    end
+end
+
+local function watchRapidFireContainers()
+    if #Runtime.RapidFire.conns > 0 then return end
+
+    local function onToolAdded(child)
+        local pcfg = Config.Silent and Config.Silent.Prison
+        if not (pcfg and (pcfg.RapidFire or pcfg.NoSpread)) then return end
+        local delayVal = math.clamp(tonumber(pcfg.RapidFireDelay) or 0.03, 0.01, 0.5)
+        applyPrisonGunModsToTool(child, delayVal)
+    end
+
+    local function hookChar(char)
+        if not char then return end
+        table.insert(Runtime.RapidFire.conns, char.ChildAdded:Connect(onToolAdded))
+        local bp = player:FindFirstChildOfClass("Backpack")
+        if bp then
+            table.insert(Runtime.RapidFire.conns, bp.ChildAdded:Connect(onToolAdded))
+        end
+    end
+
+    if player.Character then hookChar(player.Character) end
+    table.insert(Runtime.RapidFire.conns, player.CharacterAdded:Connect(function(newChar)
+        task.wait(0.25)
+        local pcfg = Config.Silent and Config.Silent.Prison
+        if pcfg and (pcfg.RapidFire or pcfg.NoSpread) then
+            hookChar(newChar)
+            Features.UpdatePrisonRapidFire()
+        end
+    end))
+end
+
+function Features.SetPrisonRapidFire(enabled)
+    Config.Silent.Prison.RapidFire = enabled and true or false
+    if enabled then
+        watchRapidFireContainers()
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "Rapid Fire Enabled", Duration = 1.2 })
+    else
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "Rapid Fire Disabled", Duration = 1.2 })
+    end
+end
+
+function Features.SetPrisonNoSpread(enabled)
+    Config.Silent.Prison.NoSpread = enabled and true or false
+    if enabled then
+        watchRapidFireContainers()
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "No Spread Enabled", Duration = 1.2 })
+    else
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "No Spread Disabled", Duration = 1.2 })
+    end
+end
+
 -- DA HOOD: hook a la funcion getAim del juego
 -- ------------------------------------------------------------------
 local DaHoodHookInstalled = false
@@ -14249,6 +14419,36 @@ do
             end,
         })
 
+        if V.runtime == "Prison" then
+            Controls.Silent[V.runtime].RapidFire = silent:CreateToggle({
+                Name = "Rapid Fire",
+                CurrentValue = C.RapidFire or false,
+                Callback = function(Value)
+                    Features.SetPrisonRapidFire(Value)
+                end,
+            })
+            Controls.Silent[V.runtime].RapidFireDelay = silent:CreateSlider({
+                Name = "Rapid Fire Delay",
+                Range = { 0.01, 0.25 },
+                Increment = 0.01,
+                Suffix = "s",
+                CurrentValue = C.RapidFireDelay or 0.03,
+                Callback = function(Value)
+                    C.RapidFireDelay = Value
+                    if C.RapidFire then
+                        Features.UpdatePrisonRapidFire()
+                    end
+                end,
+            })
+            Controls.Silent[V.runtime].NoSpread = silent:CreateToggle({
+                Name = "No Spread",
+                CurrentValue = C.NoSpread or false,
+                Callback = function(Value)
+                    Features.SetPrisonNoSpread(Value)
+                end,
+            })
+        end
+
         -- =========================================================
         -- SECCION 2: "Configuration" (propia de cada variante)
         -- =========================================================
@@ -14884,6 +15084,8 @@ function Features.CleanupAll()
     pcall(function() Features.SetNoFallDamage(false) end)
     pcall(function() Features.SetSpinbot(false) end)
     pcall(function() Features.SetTweenTP(false) end)
+    pcall(function() Features.SetPrisonRapidFire(false) end)
+    pcall(function() Features.SetPrisonNoSpread(false) end)
     -- Doble seguro: los Set* de arriba ya desconectan, pero si algo tiro antes
     -- de llegar a ellos la conexion podria quedar viva.
     if Runtime.NoFallConn then
