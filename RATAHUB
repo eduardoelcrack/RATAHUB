@@ -4465,7 +4465,8 @@ local Config = {
             TargetPart = "Head",
             Prediction = false, PredictionAmount = 0.135, HitChance = 100,
             RapidFire = false, RapidFireDelay = 0.03,
-            NoSpread = false,
+            NoSpread = false, MaxRange = false, InstantReload = false,
+            AntiTaser = false, AntiArrest = false, AntiHit = false,
             WhitelistMode = "Disabled", WhitelistTarget = "None",
             IgnoreTeams = "None", TeamCheck = false, FriendCheck = false,
             SyncESP = false,
@@ -7446,19 +7447,24 @@ end
 -- Vacia el TextureId del Mesh y guarda el original en el cache de la parte.
 -- En Head con SpecialMesh (FileMesh de UGC), fuerza MeshType = Head para que
 -- el tamaño visual escale con Part.Size y se refleje en ESP Highlight/Chams.
+local HITBOX_HEAD_SCALE = Vector3.new(1.25, 1.25, 1.25)
+
 local function clearHitboxMesh(part, data)
-    local mesh = findHitboxMesh(part)
-    if not mesh or not data then return end
-    -- Se cachea una sola vez. "" es truthy en Lua, asi que el unico centinela
-    -- de "todavia no cacheado" es nil.
-    if data.TextureId == nil then
-        data.TextureId = mesh.TextureId
-        data.MeshRef = mesh
-        if mesh:IsA("SpecialMesh") then
-            data.MeshType = mesh.MeshType
-            data.MeshScale = mesh.Scale
+    if not data then return end
+    local mesh = data.MeshRef
+    if not data.MeshChecked then
+        data.MeshChecked = true
+        mesh = findHitboxMesh(part)
+        if mesh then
+            data.TextureId = mesh.TextureId
+            data.MeshRef = mesh
+            if mesh:IsA("SpecialMesh") then
+                data.MeshType = mesh.MeshType
+                data.MeshScale = mesh.Scale
+            end
         end
     end
+    if not (mesh and mesh.Parent) then return end
     -- Si el original ya era vacio no hay nada que tocar, y el segundo guard
     -- evita reescribir el mismo valor (eso marca la instancia como sucia y
     -- replica al servidor).
@@ -7469,9 +7475,8 @@ local function clearHitboxMesh(part, data)
         if mesh.MeshType ~= Enum.MeshType.Head then
             pcall(function() mesh.MeshType = Enum.MeshType.Head end)
         end
-        local headScale = Vector3.new(1.25, 1.25, 1.25)
-        if mesh.Scale ~= headScale then
-            pcall(function() mesh.Scale = headScale end)
+        if mesh.Scale ~= HITBOX_HEAD_SCALE then
+            pcall(function() mesh.Scale = HITBOX_HEAD_SCALE end)
         end
     end
 end
@@ -7487,6 +7492,8 @@ local function restoreHitboxPart(part)
     if part.Transparency ~= data.Transparency then part.Transparency = data.Transparency end
     if part.CanCollide ~= data.CanCollide then part.CanCollide = data.CanCollide end
     if data.Massless ~= nil and part.Massless ~= data.Massless then part.Massless = data.Massless end
+    if data.CanQuery ~= nil and part.CanQuery ~= data.CanQuery then part.CanQuery = data.CanQuery end
+    if data.CanTouch ~= nil and part.CanTouch ~= data.CanTouch then part.CanTouch = data.CanTouch end
     if data.Material and part.Material ~= data.Material then part.Material = data.Material end
     if data.Color and part.Color ~= data.Color then part.Color = data.Color end
     -- La textura y el MeshType del avatar se devuelven aca.
@@ -7518,7 +7525,6 @@ Features.RestoreHitboxPart = restoreHitboxPart
 -- entradas) en vez de cachear una tabla global mas.
 local HITBOX_PART_SETS = {
     ["Head"]               = { "Head" },
-    ["Torso"]              = { "UpperTorso", "Torso" },
     ["HumanoidRootPart"]   = { "HumanoidRootPart" },
 }
 
@@ -7557,9 +7563,9 @@ end
 -- Con 10 jugadores son unas 100 escrituras de color por segundo, nada
 -- comparado con el resto del ESP.
 local function styleHitboxPart(part, transVal, neon)
-    part.Transparency = transVal
-    part.Material = Enum.Material.Neon
-    part.Color = neon
+    if part.Transparency ~= transVal then part.Transparency = transVal end
+    if part.Material ~= Enum.Material.SmoothPlastic then part.Material = Enum.Material.SmoothPlastic end
+    if part.Color ~= neon then part.Color = neon end
 end
 
 -- Cachea y expande una parte de TAMANO.
@@ -7571,6 +7577,8 @@ local function expandHitboxPart(part, p, targetSize, transVal, neon)
             Transparency = part.Transparency,
             CanCollide = part.CanCollide,
             Massless = part.Massless,
+            CanQuery = part.CanQuery,
+            CanTouch = part.CanTouch,
             Material = part.Material,
             Color = part.Color,
         }
@@ -7580,6 +7588,8 @@ local function expandHitboxPart(part, p, targetSize, transVal, neon)
     -- Solo si cambio: escribir el mismo valor igual marca la instancia como
     -- sucia y la replica al servidor.
     if part.Size ~= targetSize then part.Size = targetSize end
+    if not part.CanQuery then part.CanQuery = true end
+    if part.CanTouch then part.CanTouch = false end
     -- Massless + CanCollide = false SOLO en Head: en HumanoidRootPart (raiz
     -- de fisica del rig) poner Massless = true rompe/congela al personaje.
     if part.Name == "Head" then
@@ -7672,6 +7682,14 @@ function Features.UpdateHitboxes()
     local targetSize  = Vector3.new(applySize, applySize, applySize)
     local neon        = Color3.fromRGB(175, 25, 255)
 
+    -- Limpiar partes destruidas (respawns / jugadores que salieron) para que
+    -- Runtime.Hitbox.origs no acumule basura en Stepped.
+    for cachedPart in pairs(Runtime.Hitbox.origs) do
+        if not cachedPart or not cachedPart.Parent then
+            Runtime.Hitbox.origs[cachedPart] = nil
+        end
+    end
+
     -- Restaurar SOLO si la config cambio. En el tick normal no se restaura
     -- nada (ver hitboxSignature).
     restoreOnConfigChange(hitboxSignature(targetPart, applySize, transVal, isEnabled))
@@ -7723,9 +7741,13 @@ function Features.ToggleHitboxLoop(enable)
     -- mantenerlo en false SOLO en Head evita que cabezas >= 7 choquen con
     -- el piso/paredes sin tocar HumanoidRootPart.
     Runtime.Hitbox.stepConn = RunService.Stepped:Connect(function()
-        if not Config.Main.Player.HitboxExpander then return end
+        local pc = Config.Main.Player
+        if not pc.HitboxExpander then return end
+        if (tonumber(pc.HitboxSize) or 5) < 7 then return end
         for part in pairs(Runtime.Hitbox.origs) do
-            if part and part.Parent and part.Name == "Head" then
+            if not part or not part.Parent then
+                Runtime.Hitbox.origs[part] = nil
+            elseif part.Name == "Head" then
                 if part.CanCollide then part.CanCollide = false end
                 if not part.Massless then part.Massless = true end
             end
@@ -7740,7 +7762,7 @@ function Features.ToggleHitboxLoop(enable)
             -- reconfigurara", porque apagar/prender es lo unico que creaba un
             -- hilo nuevo.
             pcall(Features.UpdateHitboxes)
-            task.wait(0.1)
+            task.wait(0.25)
         end
         pcall(Features.RestoreHitboxes)
         Runtime.Hitbox.loop = nil
@@ -7805,6 +7827,12 @@ function Features.DestroyHub()
     pcall(function() Features.SetAntiFling(false) end)
     pcall(function() Features.SetPrisonRapidFire(false) end)
     pcall(function() Features.SetPrisonNoSpread(false) end)
+    pcall(function() Features.SetPrisonMaxRange(false) end)
+    pcall(function() Features.SetPrisonInstantReload(false) end)
+    pcall(function() Features.SetPrisonAntiTaser(false) end)
+    pcall(function() Features.SetPrisonAntiArrest(false) end)
+    pcall(function() Features.SetPrisonAntiHit(false) end)
+    pcall(function() if Features.DestroyPrisonInstaKill then Features.DestroyPrisonInstaKill() end end)
 
     if Runtime.ESP then
         Runtime.ESP.highlightActive = false
@@ -11975,6 +12003,49 @@ function Features.InstallPrisonSilentHook(allowDeepScan)
         local castRay = findPrisonCastRay(allowDeepScan)
         if not castRay then return false end
 
+        local function fixExpandedHitboxResult(hitInst, hitPos)
+            if hitInst and typeof(hitInst) == "Instance" and hitInst:IsA("BasePart")
+                and hitInst:GetAttribute("IsExpandedHitbox") == true then
+                local snapPos = hitInst.Position
+                Runtime._lastExpandedHitboxRawPos = hitPos
+                Runtime._lastExpandedHitboxSnappedPos = snapPos
+                return hitInst, snapPos
+            end
+            Runtime._lastExpandedHitboxRawPos = nil
+            Runtime._lastExpandedHitboxSnappedPos = nil
+            return hitInst, hitPos
+        end
+
+        -- Mantener el tracer visual en el punto real donde pego el tiro en la
+        -- hitbox expandida (para que no parezca Silent Aim), mientras ShootEvent
+        -- recibe snapPos (centro real) para que el servidor si cuente el daño.
+        pcall(function()
+            local rs = game:GetService("ReplicatedStorage")
+            local shared = rs and rs:FindFirstChild("SharedModules")
+            local mod = shared and shared:FindFirstChild("GunTracers")
+            local gunTracers = mod and require(mod)
+            if type(gunTracers) == "table" and not Runtime._prisonTracerHooked then
+                Runtime._prisonTracerHooked = true
+                for _, fnName in ipairs({ "createBullet", "createSniper", "createTaser" }) do
+                    local origFn = gunTracers[fnName]
+                    if type(origFn) == "function" then
+                        local hookedTracer
+                        hookedTracer = hookfunction(origFn, function(startPos, endPos, ...)
+                            local rawPos = Runtime._lastExpandedHitboxRawPos
+                            local snapPos = Runtime._lastExpandedHitboxSnappedPos
+                            if rawPos and snapPos and typeof(endPos) == "Vector3"
+                                and (endPos - snapPos).Magnitude < 0.01 then
+                                Runtime._lastExpandedHitboxRawPos = nil
+                                Runtime._lastExpandedHitboxSnappedPos = nil
+                                return hookedTracer(startPos, rawPos, ...)
+                            end
+                            return hookedTracer(startPos, endPos, ...)
+                        end)
+                    end
+                end
+            end
+        end)
+
         -- origin, lookAt, spread -> Instance, Position
         local hooked
         local okHook = pcall(function()
@@ -12005,11 +12076,11 @@ function Features.InstallPrisonSilentHook(allowDeepScan)
                             end
                         end
                         Runtime._prisonRedirects = (Runtime._prisonRedirects or 0) + 1
-                        return hooked(origin, finalPos, spread)
+                        return fixExpandedHitboxResult(hooked(origin, finalPos, spread))
                     end
                 end
 
-                return hooked(origin, lookAt, spread)
+                return fixExpandedHitboxResult(hooked(origin, lookAt, spread))
             end)
         end)
 
@@ -12042,10 +12113,10 @@ end
 -- si hay una equipada en mano, la re-equipamos rapido para refrescar u91.
 local function isPrisonGunTool(tool)
     if not (tool and tool:IsA("Tool")) then return false end
+    if tool:GetAttribute("Behavior") == "Taser" then return false end
     if tool:GetAttribute("ToolType") == "Gun" then return true end
     return tool:GetAttribute("FireRate") ~= nil
         and tool:GetAttribute("MaxAmmo") ~= nil
-        and tool:GetAttribute("Behavior") ~= "Taser"
 end
 
 local function refreshEquippedGun()
@@ -12065,6 +12136,10 @@ local function refreshEquippedGun()
     end
 end
 
+local function hasAnyPrisonGunMod(pcfg)
+    return pcfg and (pcfg.RapidFire or pcfg.NoSpread or pcfg.MaxRange or pcfg.InstantReload)
+end
+
 local function applyPrisonGunModsToTool(tool, delayVal)
     if not isPrisonGunTool(tool) then return false end
     local pcfg = Config.Silent and Config.Silent.Prison
@@ -12075,6 +12150,9 @@ local function applyPrisonGunModsToTool(tool, delayVal)
             FireRate = tool:GetAttribute("FireRate"),
             AutoFire = tool:GetAttribute("AutoFire"),
             SpreadRadius = tool:GetAttribute("SpreadRadius"),
+            Range = tool:GetAttribute("Range"),
+            AccurateRange = tool:GetAttribute("AccurateRange"),
+            ReloadTime = tool:GetAttribute("ReloadTime"),
         }
         Runtime.RapidFire.origs[tool] = orig
     end
@@ -12109,6 +12187,36 @@ local function applyPrisonGunModsToTool(tool, delayVal)
             changed = true
         end
     end
+    if pcfg.MaxRange then
+        if orig.Range ~= nil and tool:GetAttribute("Range") ~= 5000 then
+            pcall(function() tool:SetAttribute("Range", 5000) end)
+            changed = true
+        end
+        if orig.AccurateRange ~= nil and tool:GetAttribute("AccurateRange") ~= 5000 then
+            pcall(function() tool:SetAttribute("AccurateRange", 5000) end)
+            changed = true
+        end
+    else
+        if orig.Range ~= nil and tool:GetAttribute("Range") ~= orig.Range then
+            pcall(function() tool:SetAttribute("Range", orig.Range) end)
+            changed = true
+        end
+        if orig.AccurateRange ~= nil and tool:GetAttribute("AccurateRange") ~= orig.AccurateRange then
+            pcall(function() tool:SetAttribute("AccurateRange", orig.AccurateRange) end)
+            changed = true
+        end
+    end
+    if pcfg.InstantReload then
+        if orig.ReloadTime ~= nil and tool:GetAttribute("ReloadTime") ~= 0 then
+            pcall(function() tool:SetAttribute("ReloadTime", 0) end)
+            changed = true
+        end
+    else
+        if orig.ReloadTime ~= nil and tool:GetAttribute("ReloadTime") ~= orig.ReloadTime then
+            pcall(function() tool:SetAttribute("ReloadTime", orig.ReloadTime) end)
+            changed = true
+        end
+    end
     return changed
 end
 
@@ -12132,7 +12240,7 @@ function Features.UpdatePrisonRapidFire()
             applyPrisonGunModsToTool(child, delayVal)
         end
     end
-    if not (pcfg.RapidFire or pcfg.NoSpread) then
+    if not hasAnyPrisonGunMod(pcfg) then
         for _, c in ipairs(Runtime.RapidFire.conns) do
             pcall(function() c:Disconnect() end)
         end
@@ -12149,7 +12257,7 @@ local function watchRapidFireContainers()
 
     local function onToolAdded(child)
         local pcfg = Config.Silent and Config.Silent.Prison
-        if not (pcfg and (pcfg.RapidFire or pcfg.NoSpread)) then return end
+        if not hasAnyPrisonGunMod(pcfg) then return end
         local delayVal = math.clamp(tonumber(pcfg.RapidFireDelay) or 0.03, 0.01, 0.5)
         applyPrisonGunModsToTool(child, delayVal)
     end
@@ -12167,7 +12275,7 @@ local function watchRapidFireContainers()
     table.insert(Runtime.RapidFire.conns, player.CharacterAdded:Connect(function(newChar)
         task.wait(0.25)
         local pcfg = Config.Silent and Config.Silent.Prison
-        if pcfg and (pcfg.RapidFire or pcfg.NoSpread) then
+        if hasAnyPrisonGunMod(pcfg) then
             hookChar(newChar)
             Features.UpdatePrisonRapidFire()
         end
@@ -12197,6 +12305,968 @@ function Features.SetPrisonNoSpread(enabled)
         RATAHUB:Notify({ Title = "Prison Silent", Content = "No Spread Disabled", Duration = 1.2 })
     end
 end
+
+function Features.SetPrisonMaxRange(enabled)
+    Config.Silent.Prison.MaxRange = enabled and true or false
+    if enabled then
+        watchRapidFireContainers()
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "Max Range Enabled", Duration = 1.2 })
+    else
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "Max Range Disabled", Duration = 1.2 })
+    end
+end
+
+function Features.SetPrisonInstantReload(enabled)
+    Config.Silent.Prison.InstantReload = enabled and true or false
+    if enabled then
+        watchRapidFireContainers()
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "Instant Reload Enabled", Duration = 1.2 })
+    else
+        Features.UpdatePrisonRapidFire()
+        RATAHUB:Notify({ Title = "Prison Silent", Content = "Instant Reload Disabled", Duration = 1.2 })
+    end
+end
+
+--=====================================================================
+-- PRISON LIFE · INSTA KILL / MELEE KILL / TASER / ARREST (panel HUD)
+--=====================================================================
+Runtime.InstaKill = Runtime.InstaKill or { gui = nil, panel = nil, btn = nil, buttons = {}, busy = false, shown = false }
+
+;(function()
+    local TweenService = game:GetService("TweenService")
+    local SLIDE_INFO = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local POS_HIDDEN = UDim2.new(1, 130, 0.5, 0)
+    local POS_SHOWN  = UDim2.new(1, -14, 0.5, 0)
+
+    local function makePanelButton(parent, text, accentColor, onClick)
+        local b = Instance.new("TextButton")
+        b.Name = text:gsub("%s+", "")
+        b.Size = UDim2.new(1, 0, 0, 26)
+        b.BackgroundColor3 = Color3.fromRGB(28, 30, 42)
+        b.BackgroundTransparency = 0.05
+        b.BorderSizePixel = 0
+        b.Text = text
+        b.TextColor3 = Color3.fromRGB(238, 240, 248)
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 12
+        b.AutoButtonColor = true
+        b.Parent = parent
+
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 6)
+        c.Parent = b
+
+        local s = Instance.new("UIStroke")
+        s.Color = accentColor
+        s.Thickness = 1
+        s.Transparency = 0.45
+        s.Parent = b
+
+        b.MouseButton1Click:Connect(onClick)
+        return b
+    end
+
+    local function ensurePrisonInstaKillGui()
+        local ik = Runtime.InstaKill
+        if ik.gui and ik.gui.Parent and ik.panel and ik.panel.Parent then
+            return ik.panel
+        end
+        local parentGui = (type(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+        pcall(function()
+            local old = parentGui:FindFirstChild("RATAHUB_InstaKillGui")
+            if old then old:Destroy() end
+        end)
+
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "RATAHUB_InstaKillGui"
+        sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true
+        sg.DisplayOrder = 50
+        sg.Parent = parentGui
+
+        local panel = Instance.new("Frame")
+        panel.Name = "PrisonActionPanel"
+        panel.AnchorPoint = Vector2.new(1, 0.5)
+        panel.Position = POS_HIDDEN
+        panel.Size = UDim2.fromOffset(112, 0)
+        panel.AutomaticSize = Enum.AutomaticSize.Y
+        panel.BackgroundColor3 = Color3.fromRGB(16, 17, 24)
+        panel.BackgroundTransparency = 0.06
+        panel.BorderSizePixel = 0
+        panel.Visible = false
+        panel.Parent = sg
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 8)
+        corner.Parent = panel
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(165, 105, 255)
+        stroke.Thickness = 1
+        stroke.Transparency = 0.25
+        stroke.Parent = panel
+
+        local pad = Instance.new("UIPadding")
+        pad.PaddingTop = UDim.new(0, 6)
+        pad.PaddingBottom = UDim.new(0, 6)
+        pad.PaddingLeft = UDim.new(0, 6)
+        pad.PaddingRight = UDim.new(0, 6)
+        pad.Parent = panel
+
+        local list = Instance.new("UIListLayout")
+        list.SortOrder = Enum.SortOrder.LayoutOrder
+        list.Padding = UDim.new(0, 4)
+        list.Parent = panel
+
+        local accent = Color3.fromRGB(165, 105, 255)
+        local btnKill = makePanelButton(panel, "Insta Kill", accent, function()
+            task.spawn(Features.RunPrisonInstaKill)
+        end)
+        local btnMelee = makePanelButton(panel, "Melee Kill", accent, function()
+            task.spawn(Features.RunPrisonMeleeKill)
+        end)
+        local btnTaser = makePanelButton(panel, "Insta Taser", Color3.fromRGB(70, 185, 255), function()
+            task.spawn(Features.RunPrisonInstaTaser)
+        end)
+        local btnArrest = makePanelButton(panel, "Insta Arrest", Color3.fromRGB(70, 185, 255), function()
+            task.spawn(Features.RunPrisonInstaArrest)
+        end)
+
+        ik.gui = sg
+        ik.panel = panel
+        ik.btn = btnKill
+        ik.shown = false
+        ik.buttons = {
+            kill = btnKill,
+            melee = btnMelee,
+            taser = btnTaser,
+            arrest = btnArrest,
+        }
+        return panel
+    end
+
+    function Features.DestroyPrisonInstaKill()
+        local ik = Runtime.InstaKill
+        if not ik then return end
+        ik.busy = false
+        ik.shown = false
+        if ik.tween then
+            pcall(function() ik.tween:Cancel() end)
+            ik.tween = nil
+        end
+        if ik.gui then
+            pcall(function() ik.gui:Destroy() end)
+            ik.gui = nil
+        end
+        ik.panel = nil
+        ik.btn = nil
+        ik.buttons = {}
+    end
+
+    function Features.UpdatePrisonInstaKillButton()
+        local isPrison = (Features.DetectGame and Features.DetectGame() == "PrisonLife")
+        local pcfg = Config.Silent and Config.Silent.Prison
+        local prt  = Runtime.Silent and Runtime.Silent.Prison
+        local locked = prt and prt.lockedTarget
+        local shouldShow = isPrison
+            and pcfg and pcfg.Enabled == true
+            and locked ~= nil and locked.Parent ~= nil
+            and Features.IsAlive(locked)
+
+        local ik = Runtime.InstaKill
+        if not shouldShow then
+            if ik and ik.panel and ik.shown then
+                ik.shown = false
+                if ik.tween then pcall(function() ik.tween:Cancel() end) end
+                local p = ik.panel
+                local tw = TweenService:Create(p, SLIDE_INFO, { Position = POS_HIDDEN })
+                ik.tween = tw
+                tw.Completed:Connect(function()
+                    if not ik.shown and p and p.Parent then
+                        p.Visible = false
+                    end
+                end)
+                tw:Play()
+            end
+            return
+        end
+
+        local panel = ensurePrisonInstaKillGui()
+        local isGuard = (player and player.Team and player.Team.Name == "Guards") and true or false
+        if ik.buttons.taser then ik.buttons.taser.Visible = isGuard end
+        if ik.buttons.arrest then ik.buttons.arrest.Visible = isGuard end
+
+        if panel and not ik.shown then
+            ik.shown = true
+            if ik.tween then pcall(function() ik.tween:Cancel() end) end
+            panel.Visible = true
+            local tw = TweenService:Create(panel, SLIDE_INFO, { Position = POS_SHOWN })
+            ik.tween = tw
+            tw:Play()
+        end
+    end
+
+    local function runPrisonTargetAction(activeBtn, busyLabel, defaultLabel, offsetMode, stepFn)
+        local ik = Runtime.InstaKill
+        if not ik or ik.busy then return end
+        if Features.DetectGame() ~= "PrisonLife" then return end
+
+        local prt = Runtime.Silent and Runtime.Silent.Prison
+        local target = prt and prt.lockedTarget
+        local targetChar = target and target.Character
+        local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
+        local targetRoot = targetChar and (targetChar:FindFirstChild("HumanoidRootPart") or targetChar:FindFirstChild("Torso"))
+        local targetHead = targetChar and (targetChar:FindFirstChild("Head") or targetRoot)
+        if not (target and target.Parent and targetChar and targetHum and targetHum.Health > 0 and targetRoot and targetHead) then
+            return
+        end
+
+        local myChar = player and player.Character
+        local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not (myChar and myHum and myHum.Health > 0 and myRoot) then return end
+
+        ik.busy = true
+        if activeBtn and activeBtn.Parent then activeBtn.Text = busyLabel end
+
+        local origCFrame = myRoot.CFrame
+        local prevSeated = true
+        pcall(function()
+            prevSeated = myHum:GetStateEnabled(Enum.HumanoidStateType.Seated)
+            myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+            if myHum.Sit then
+                local sp = myHum.SeatPart
+                if sp then
+                    local weld = sp:FindFirstChild("SeatWeld")
+                    if weld then weld:Destroy() end
+                end
+                myHum.Sit = false
+                myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+        end)
+
+        local function getActionPos()
+            if offsetMode == "close" then
+                return targetRoot.Position - targetRoot.CFrame.LookVector * 2.2
+            end
+            return targetRoot.Position + Vector3.new(0, -2.2, 0)
+        end
+
+        local activeTp = true
+        local holdConn = RunService.Heartbeat:Connect(function()
+            if not activeTp then return end
+            if myHum and myHum.Parent and myHum.Sit then
+                pcall(function()
+                    local sp = myHum.SeatPart
+                    if sp then
+                        local weld = sp:FindFirstChild("SeatWeld")
+                        if weld then weld:Destroy() end
+                    end
+                    myHum.Sit = false
+                end)
+            end
+            if myRoot and myRoot.Parent and targetRoot and targetRoot.Parent then
+                myRoot.AssemblyLinearVelocity = Vector3.zero
+                myRoot.CFrame = CFrame.new(getActionPos(), targetHead.Position)
+            end
+        end)
+
+        pcall(function()
+            myRoot.AssemblyLinearVelocity = Vector3.zero
+            myRoot.CFrame = CFrame.new(getActionPos(), targetHead.Position)
+            task.wait(0.15)
+            stepFn(target, targetChar, targetHum, targetRoot, targetHead, myChar, myHum, myRoot)
+        end)
+
+        activeTp = false
+        if holdConn then pcall(function() holdConn:Disconnect() end) end
+
+        if myHum and myHum.Parent then
+            pcall(function()
+                if myHum.Sit or myHum.SeatPart then
+                    local sp = myHum.SeatPart
+                    if sp then
+                        local weld = sp:FindFirstChild("SeatWeld")
+                        if weld then weld:Destroy() end
+                    end
+                    myHum.Sit = false
+                    myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+            end)
+        end
+
+        if myRoot and myRoot.Parent then
+            pcall(function()
+                myRoot.AssemblyLinearVelocity = Vector3.zero
+                myRoot.CFrame = origCFrame
+            end)
+        end
+
+        if myHum and myHum.Parent then
+            pcall(function()
+                myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, prevSeated)
+            end)
+        end
+
+        ik.busy = false
+        if activeBtn and activeBtn.Parent then activeBtn.Text = defaultLabel end
+        Features.UpdatePrisonInstaKillButton()
+    end
+
+    local function findAndEquipNamedTool(myChar, myHum, toolName)
+        local t = myChar:FindFirstChild(toolName)
+        if t and t:IsA("Tool") then return t, false end
+        local bp = player and player:FindFirstChildOfClass("Backpack")
+        t = bp and bp:FindFirstChild(toolName)
+        if t and t:IsA("Tool") then
+            pcall(function() myHum:EquipTool(t) end)
+            task.wait(0.2)
+            return t, true
+        end
+        return nil, false
+    end
+
+    function Features.RunPrisonMeleeKill()
+        local ik = Runtime.InstaKill
+        local btn = ik and ik.buttons and ik.buttons.melee
+        local rs = game:GetService("ReplicatedStorage")
+        local meleeEvent = rs and rs:FindFirstChild("meleeEvent")
+        if not meleeEvent then return end
+
+        runPrisonTargetAction(btn, "Punching...", "Melee Kill", "close", function(target, targetChar, targetHum, targetRoot, targetHead, myChar, myHum, myRoot)
+            local deadline = os.clock() + 1.8
+            while os.clock() < deadline do
+                if not (myChar.Parent and myHum.Parent and myHum.Health > 0 and myRoot.Parent) then break end
+                if not (target.Parent and targetChar.Parent and targetHum.Parent and targetHum.Health > 0) then break end
+                meleeEvent:FireServer(target, 1, 1)
+                task.wait(0.07)
+            end
+        end)
+    end
+
+    function Features.RunPrisonInstaTaser()
+        local ik = Runtime.InstaKill
+        local btn = ik and ik.buttons and ik.buttons.taser
+        local rs = game:GetService("ReplicatedStorage")
+        local rem = rs and rs:FindFirstChild("GunRemotes")
+        local shootEvent = rem and rem:FindFirstChild("ShootEvent")
+        if not shootEvent then return end
+
+        runPrisonTargetAction(btn, "Tasering...", "Insta Taser", "close", function(target, targetChar, targetHum, targetRoot, targetHead, myChar, myHum, myRoot)
+            local taser = findAndEquipNamedTool(myChar, myHum, "Taser")
+            if not taser then
+                RATAHUB:Notify({ Title = "Insta Taser", Content = "No Taser in inventory", Duration = 1.5 })
+                return
+            end
+            local myHead = myChar:FindFirstChild("Head") or myRoot
+            shootEvent:FireServer({ { myHead.Position, targetHead.Position, targetHead } })
+            task.wait(0.15)
+        end)
+    end
+
+    function Features.RunPrisonInstaArrest()
+        local ik = Runtime.InstaKill
+        local btn = ik and ik.buttons and ik.buttons.arrest
+        local rs = game:GetService("ReplicatedStorage")
+        local rem = rs and rs:FindFirstChild("Remotes")
+        local arrestPlayer = rem and rem:FindFirstChild("ArrestPlayer")
+        if not arrestPlayer then return end
+
+        runPrisonTargetAction(btn, "Arresting...", "Insta Arrest", "close", function(target, targetChar, targetHum, targetRoot, targetHead, myChar, myHum, myRoot)
+            local cuffs = findAndEquipNamedTool(myChar, myHum, "Handcuffs")
+            if not cuffs then
+                RATAHUB:Notify({ Title = "Insta Arrest", Content = "No Handcuffs in inventory", Duration = 1.5 })
+                return
+            end
+            for _ = 1, 3 do
+                if not (target.Parent and targetHum.Parent and targetHum.Health > 0) then break end
+                local ok, res = pcall(function()
+                    return arrestPlayer:InvokeServer(target, 1)
+                end)
+                if ok and res then break end
+                task.wait(0.1)
+            end
+        end)
+    end
+end)()
+
+function Features.RunPrisonInstaKill()
+    local ik = Runtime.InstaKill
+    if not ik or ik.busy then return end
+    if Features.DetectGame() ~= "PrisonLife" then return end
+
+    local prt = Runtime.Silent and Runtime.Silent.Prison
+    local target = prt and prt.lockedTarget
+    local targetChar = target and target.Character
+    local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
+    local targetRoot = targetChar and (targetChar:FindFirstChild("HumanoidRootPart") or targetChar:FindFirstChild("Torso"))
+    local targetHead = targetChar and (targetChar:FindFirstChild("Head") or targetRoot)
+    if not (target and target.Parent and targetChar and targetHum and targetHum.Health > 0 and targetRoot and targetHead) then
+        return
+    end
+
+    local myChar = player and player.Character
+    local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not (myChar and myHum and myHum.Health > 0 and myRoot) then return end
+
+    -- Buscar arma equipada (no Taser) o la mejor disponible en Backpack
+    local gun = myChar:FindFirstChildOfClass("Tool")
+    if not isPrisonGunTool(gun) then gun = nil end
+    local justEquipped = false
+    if not gun then
+        local bp = player:FindFirstChildOfClass("Backpack")
+        if bp then
+            local bestScore = -1
+            for _, child in ipairs(bp:GetChildren()) do
+                if isPrisonGunTool(child) then
+                    local score = 0
+                    if child:GetAttribute("SlotType") == "Primary" then score += 10 end
+                    local curA = child:GetAttribute("Local_CurrentAmmo")
+                    if curA == nil then curA = child:GetAttribute("CurrentAmmo") end
+                    if type(curA) ~= "number" or curA > 0 then score += 5 end
+                    if score > bestScore then
+                        bestScore = score
+                        gun = child
+                    end
+                end
+            end
+        end
+        if gun then
+            justEquipped = true
+            pcall(function() myHum:EquipTool(gun) end)
+            task.wait(0.22)
+        end
+    end
+    if not (gun and gun.Parent) then
+        RATAHUB:Notify({ Title = "Insta Kill", Content = "No gun found in inventory", Duration = 1.5 })
+        return
+    end
+
+    local rs = game:GetService("ReplicatedStorage")
+    local remotes = rs and rs:FindFirstChild("GunRemotes")
+    local shootEvent = remotes and remotes:FindFirstChild("ShootEvent")
+    local funcReload = remotes and remotes:FindFirstChild("FuncReload")
+    if not shootEvent then return end
+
+    local gunTracers = nil
+    pcall(function()
+        local sm = rs:FindFirstChild("SharedModules")
+        local mod = sm and sm:FindFirstChild("GunTracers")
+        if mod then gunTracers = require(mod) end
+    end)
+
+    ik.busy = true
+    if ik.btn and ik.btn.Parent then ik.btn.Text = "Killing..." end
+
+    local origCFrame = myRoot.CFrame
+    local origCache = Runtime.RapidFire and Runtime.RapidFire.origs and Runtime.RapidFire.origs[gun]
+    local pcfg = Config.Silent and Config.Silent.Prison
+    local behavior = gun:GetAttribute("Behavior")
+    local shotWait
+    if pcfg and pcfg.RapidFire then
+        shotWait = math.clamp(tonumber(pcfg.RapidFireDelay) or 0.03, 0.01, 0.25)
+    else
+        local baseRate = (origCache and tonumber(origCache.FireRate))
+            or tonumber(gun:GetAttribute("FireRate"))
+            or 0.12
+        if behavior == "Shotgun" and baseRate < 0.75 then
+            baseRate = 0.82
+        end
+        shotWait = math.clamp(baseRate, 0.08, 0.9)
+    end
+    local pellets = math.clamp(tonumber(gun:GetAttribute("ProjectileCount")) or (behavior == "Shotgun" and 6 or 1), 1, 8)
+
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.IgnoreWater = true
+
+    local function pickSafeTpPos()
+        rayParams.FilterDescendantsInstances = { myChar, targetChar }
+        local offsets = {
+            Vector3.new(0, -2.2, 0),             -- abajo (cabeza arriba del piso)
+            Vector3.new(0, 3.8, 0),              -- arriba de su cabeza
+            -targetRoot.CFrame.LookVector * 2.2, -- atras
+        }
+        for _, off in ipairs(offsets) do
+            local candidate = targetRoot.Position + off
+            local headEst = candidate + Vector3.new(0, 1.5, 0)
+            local delta = targetHead.Position - headEst
+            if delta.Magnitude < 0.1 or not workspace:Raycast(headEst, delta, rayParams) then
+                return candidate
+            end
+        end
+        return targetRoot.Position + Vector3.new(0, 3.8, 0)
+    end
+
+    local prevSeated = true
+    pcall(function()
+        prevSeated = myHum:GetStateEnabled(Enum.HumanoidStateType.Seated)
+        myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+        if myHum.Sit then
+            local sp = myHum.SeatPart
+            if sp then
+                local weld = sp:FindFirstChild("SeatWeld")
+                if weld then weld:Destroy() end
+            end
+            myHum.Sit = false
+            myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+    end)
+
+    local activeTp = true
+    local holdConn = RunService.Heartbeat:Connect(function()
+        if not activeTp then return end
+        if myHum and myHum.Parent and myHum.Sit then
+            pcall(function()
+                local sp = myHum.SeatPart
+                if sp then
+                    local weld = sp:FindFirstChild("SeatWeld")
+                    if weld then weld:Destroy() end
+                end
+                myHum.Sit = false
+            end)
+        end
+        if myRoot and myRoot.Parent and targetRoot and targetRoot.Parent and targetHead and targetHead.Parent then
+            myRoot.AssemblyLinearVelocity = Vector3.zero
+            myRoot.CFrame = CFrame.new(pickSafeTpPos())
+        end
+    end)
+
+    pcall(function()
+        myRoot.AssemblyLinearVelocity = Vector3.zero
+        myRoot.CFrame = CFrame.new(pickSafeTpPos())
+        -- Esperar 0.14s (sin Anchored, para que si replique al server)
+        task.wait(justEquipped and 0.18 or 0.14)
+
+        local maxBursts = 15
+        local deadline = os.clock() + 1.15
+        for burst = 1, maxBursts do
+            if os.clock() >= deadline then break end
+            if not (myChar.Parent and myHum.Parent and myHum.Health > 0 and myRoot.Parent) then break end
+            if not (target.Parent and targetChar.Parent and targetHum.Parent and targetHum.Health > 0 and targetRoot.Parent and targetHead.Parent) then break end
+
+            local curAmmo = gun:GetAttribute("Local_CurrentAmmo")
+            if curAmmo == nil then curAmmo = gun:GetAttribute("CurrentAmmo") end
+            if type(curAmmo) == "number" and curAmmo <= 0 and funcReload then
+                pcall(function() funcReload:InvokeServer() end)
+                local rtWait = (origCache and tonumber(origCache.ReloadTime)) or tonumber(gun:GetAttribute("ReloadTime")) or 1.8
+                task.wait(math.clamp(rtWait, 0.2, 2.2))
+                curAmmo = tonumber(gun:GetAttribute("MaxAmmo")) or 15
+                gun:SetAttribute("Local_CurrentAmmo", curAmmo)
+            end
+
+            if not (targetHead.Parent and myChar.Parent) then break end
+            local myHead = myChar:FindFirstChild("Head") or myRoot
+            local shots = {}
+            for i = 1, pellets do
+                shots[i] = { myHead.Position, targetHead.Position, targetHead }
+            end
+            shootEvent:FireServer(shots)
+
+            if gunTracers then
+                pcall(function()
+                    local muzzle = gun:FindFirstChild("Muzzle")
+                    local mPos = (muzzle and muzzle.Position) or myHead.Position
+                    if behavior == "Sniper" and gunTracers.createSniper then
+                        gunTracers.createSniper(mPos, targetHead.Position)
+                    elseif gunTracers.createBullet then
+                        gunTracers.createBullet(mPos, targetHead.Position)
+                    end
+                end)
+            end
+
+            if type(curAmmo) == "number" then
+                gun:SetAttribute("Local_CurrentAmmo", math.max(0, curAmmo - 1))
+            end
+
+            local tEnd = os.clock() + shotWait
+            while os.clock() < tEnd do
+                if not (targetHum.Parent and targetHum.Health > 0) then break end
+                if os.clock() >= deadline then break end
+                task.wait(0.03)
+            end
+            if not (targetHum.Parent and targetHum.Health > 0) then break end
+        end
+    end)
+
+    activeTp = false
+    if holdConn then pcall(function() holdConn:Disconnect() end) end
+
+    if myHum and myHum.Parent then
+        pcall(function()
+            if myHum.Sit or myHum.SeatPart then
+                local sp = myHum.SeatPart
+                if sp then
+                    local weld = sp:FindFirstChild("SeatWeld")
+                    if weld then weld:Destroy() end
+                end
+                myHum.Sit = false
+                myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+        end)
+    end
+
+    if myRoot and myRoot.Parent then
+        pcall(function()
+            myRoot.AssemblyLinearVelocity = Vector3.zero
+            myRoot.CFrame = origCFrame
+        end)
+    end
+
+    if myHum and myHum.Parent then
+        pcall(function()
+            myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, prevSeated)
+        end)
+    end
+
+    ik.busy = false
+    if ik.btn and ik.btn.Parent then ik.btn.Text = "Insta Kill" end
+    Features.UpdatePrisonInstaKillButton()
+end
+
+--=====================================================================
+-- PRISON LIFE · ANTI TASER / ANTI ARREST / ANTI HIT (MELEE)
+--=====================================================================
+;(function()
+Runtime.PrisonDefense = Runtime.PrisonDefense or {
+    conn = nil,
+    disabledTaserConns = {},
+    lastDodge = 0,
+    scanAccum = 0,
+}
+
+local function setPlayerTasedBlocked(block)
+    local pd = Runtime.PrisonDefense
+    if block then
+        if #pd.disabledTaserConns > 0 then return end
+        if type(getconnections) ~= "function" then return end
+        pcall(function()
+            local rs = game:GetService("ReplicatedStorage")
+            local rem = rs and rs:FindFirstChild("GunRemotes")
+            local ev = rem and rem:FindFirstChild("PlayerTased")
+            if ev then
+                for _, conn in ipairs(getconnections(ev.OnClientEvent)) do
+                    if conn and conn.Disable then
+                        conn:Disable()
+                        table.insert(pd.disabledTaserConns, conn)
+                    end
+                end
+            end
+        end)
+    else
+        for _, conn in ipairs(pd.disabledTaserConns) do
+            pcall(function()
+                if conn and conn.Enable then conn:Enable() end
+            end)
+        end
+        table.clear(pd.disabledTaserConns)
+    end
+end
+
+local function prisonDefenseDodge(myChar, myRoot, threatRoot, dist, upFallback)
+    local pd = Runtime.PrisonDefense
+    local now = os.clock()
+    if (now - (pd.lastDodge or 0)) < 0.12 then return end
+    pd.lastDodge = now
+
+    local away = myRoot.Position - threatRoot.Position
+    away = Vector3.new(away.X, 0, away.Z)
+    if away.Magnitude < 0.05 then
+        away = -threatRoot.CFrame.LookVector
+        away = Vector3.new(away.X, 0, away.Z)
+    end
+    local dir = (away.Magnitude >= 0.05) and away.Unit or Vector3.new(1, 0, 0)
+    local perp = Vector3.new(-dir.Z, 0, dir.X)
+
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    rp.FilterDescendantsInstances = { myChar }
+    rp.IgnoreWater = true
+
+    local targetPos = nil
+    for _, candidateDir in ipairs({ dir, perp, -perp, -dir }) do
+        if not workspace:Raycast(myRoot.Position, candidateDir * dist, rp) then
+            targetPos = myRoot.Position + candidateDir * dist
+            break
+        end
+    end
+    if not targetPos then
+        targetPos = myRoot.Position + Vector3.new(0, upFallback or 22, 0)
+    end
+    myRoot.AssemblyLinearVelocity = Vector3.zero
+    myRoot.CFrame = CFrame.new(targetPos, targetPos + myRoot.CFrame.LookVector)
+end
+
+local function isPunchingAnimation(hum)
+    local animator = hum and hum:FindFirstChildOfClass("Animator")
+    if not animator then return false end
+    for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+        local anim = track.Animation
+        local name = anim and string.lower(anim.Name or "") or ""
+        if name ~= "" and not (
+            name:find("walk") or name:find("run") or name:find("idle")
+            or name:find("jump") or name:find("fall") or name:find("climb")
+            or name:find("swim") or name:find("sit") or name:find("hold")
+        ) then
+            return true
+        end
+    end
+    return false
+end
+
+local function updatePrisonDefenseLoop()
+    local pd = Runtime.PrisonDefense
+    local pcfg = Config.Silent and Config.Silent.Prison
+    local anyOn = pcfg and (pcfg.AntiTaser or pcfg.AntiArrest or pcfg.AntiHit)
+
+    if not anyOn then
+        if pd.conn then
+            pcall(function() pd.conn:Disconnect() end)
+            pd.conn = nil
+        end
+        if pd.taserHookConn then
+            pcall(function() pd.taserHookConn:Disconnect() end)
+            pd.taserHookConn = nil
+        end
+        setPlayerTasedBlocked(false)
+        return
+    end
+
+    if pcfg.AntiTaser then
+        setPlayerTasedBlocked(true)
+    else
+        setPlayerTasedBlocked(false)
+    end
+
+    if pd.conn then return end
+    pd.lastTaseTp = pd.lastTaseTp or 0
+    pd.taserHookConn = pd.taserHookConn or nil
+    if pcfg.AntiTaser and not pd.taserHookConn then
+        pcall(function()
+            local rs = game:GetService("ReplicatedStorage")
+            local rem = rs and rs:FindFirstChild("GunRemotes")
+            local ev = rem and rem:FindFirstChild("PlayerTased")
+            if ev then
+                pd.taserHookConn = ev.OnClientEvent:Connect(function()
+                    local cfgNow = Config.Silent and Config.Silent.Prison
+                    if not (cfgNow and cfgNow.AntiTaser) then return end
+                    local now = os.clock()
+                    if (now - (pd.lastTaseTp or 0)) < 0.8 then return end
+                    pd.lastTaseTp = now
+                    local mc = player and player.Character
+                    local mr = mc and mc:FindFirstChild("HumanoidRootPart")
+                    if mr then
+                        mr.AssemblyLinearVelocity = Vector3.zero
+                        mr.CFrame = mr.CFrame + Vector3.new(0, 25, 0)
+                    end
+                end)
+            end
+        end)
+    elseif not pcfg.AntiTaser and pd.taserHookConn then
+        pcall(function() pd.taserHookConn:Disconnect() end)
+        pd.taserHookConn = nil
+    end
+
+    pd.conn = RunService.Heartbeat:Connect(function()
+        local cfg = Config.Silent and Config.Silent.Prison
+        if not cfg then return end
+        local myChar = player and player.Character
+        local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not (myChar and myHum and myHum.Health > 0 and myRoot) then return end
+
+        if cfg.AntiTaser then
+            local flyOn = Config.Main and Config.Main.Movement and Config.Main.Movement.Fly
+            local freeOn = Config.Extras and Config.Extras.Camera and Config.Extras.Camera.Freecam
+            local wasTased = false
+            if not flyOn and not freeOn and myHum.PlatformStand then
+                myHum.PlatformStand = false
+                wasTased = true
+            end
+            if myHum.WalkSpeed <= 1 then
+                local mv = Config.Main and Config.Main.Movement
+                myHum.WalkSpeed = (mv and mv.WalkSpeed and tonumber(mv.WalkSpeedValue)) or 16
+                wasTased = true
+            end
+            if myHum.JumpPower <= 1 then
+                local mv = Config.Main and Config.Main.Movement
+                myHum.JumpPower = (mv and mv.JumpPower and tonumber(mv.JumpPowerValue)) or 50
+            end
+            if wasTased then
+                local now = os.clock()
+                if (now - (pd.lastTaseTp or 0)) >= 0.8 then
+                    pd.lastTaseTp = now
+                    myRoot.AssemblyLinearVelocity = Vector3.zero
+                    myRoot.CFrame = myRoot.CFrame + Vector3.new(0, 25, 0)
+                end
+            end
+        end
+
+        if not (cfg.AntiArrest or cfg.AntiHit) then return end
+        if Runtime.InstaKill and Runtime.InstaKill.busy then return end
+
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= player then
+                local c = p.Character
+                local h = c and c:FindFirstChildOfClass("Humanoid")
+                local r = c and c:FindFirstChild("HumanoidRootPart")
+                if c and h and h.Health > 0 and r then
+                    local d = (r.Position - myRoot.Position).Magnitude
+                    if cfg.AntiArrest and d < 16 then
+                        local tool = c:FindFirstChildOfClass("Tool")
+                        if tool and tool.Name == "Handcuffs" then
+                            prisonDefenseDodge(myChar, myRoot, r, 24, 25)
+                            break
+                        end
+                    end
+                    if cfg.AntiHit and d < 9.5 then
+                        local tool = c:FindFirstChildOfClass("Tool")
+                        if not isPrisonGunTool(tool) and (d < 7.5 or isPunchingAnimation(h)) then
+                            prisonDefenseDodge(myChar, myRoot, r, 16, 20)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+function Features.SetPrisonAntiTaser(enabled)
+    Config.Silent.Prison.AntiTaser = enabled and true or false
+    updatePrisonDefenseLoop()
+    RATAHUB:Notify({
+        Title = "Prison Life",
+        Content = enabled and "Anti Taser Enabled" or "Anti Taser Disabled",
+        Duration = 1.2,
+    })
+end
+
+function Features.SetPrisonAntiArrest(enabled)
+    Config.Silent.Prison.AntiArrest = enabled and true or false
+    updatePrisonDefenseLoop()
+    RATAHUB:Notify({
+        Title = "Prison Life",
+        Content = enabled and "Anti Arrest Enabled" or "Anti Arrest Disabled",
+        Duration = 1.2,
+    })
+end
+
+function Features.SetPrisonAntiHit(enabled)
+    Config.Silent.Prison.AntiHit = enabled and true or false
+    updatePrisonDefenseLoop()
+    RATAHUB:Notify({
+        Title = "Prison Life",
+        Content = enabled and "Anti Hit (Melee) Enabled" or "Anti Hit (Melee) Disabled",
+        Duration = 1.2,
+    })
+end
+end)();
+
+--=====================================================================
+-- PRISON LIFE · ARMAS Y ESCAPE (botones one-shot)
+--=====================================================================
+(function()
+    local function findPrisonGiverByToolName(toolName, refPos)
+        local cs = game:GetService("CollectionService")
+        local best, bestDist = nil, math.huge
+        for _, tag in ipairs({ "TouchGiver", "Giver" }) do
+            for _, inst in ipairs(cs:GetTagged(tag)) do
+                if inst:GetAttribute("ToolName") == toolName then
+                    if not refPos then return inst end
+                    local okPos, piv = pcall(function() return inst:GetPivot().Position end)
+                    local d = okPos and (piv - refPos).Magnitude or math.huge
+                    if d < bestDist then
+                        bestDist = d
+                        best = inst
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local function hasPrisonTool(toolName)
+        local bp = player and player:FindFirstChildOfClass("Backpack")
+        if bp and bp:FindFirstChild(toolName) then return true end
+        local char = player and player.Character
+        if char and char:FindFirstChild(toolName) then return true end
+        return false
+    end
+
+    local function stepPrisonTeleport(root, hum, targetCf)
+        if not (root and root.Parent and hum and hum.Health > 0) then return false end
+        local startCf = root.CFrame
+        local dist = (targetCf.Position - startCf.Position).Magnitude
+        if dist <= 120 then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.CFrame = targetCf
+            return true
+        end
+        local steps = math.clamp(math.ceil(dist / 120), 2, 5)
+        for i = 1, steps do
+            if not (root and root.Parent and hum and hum.Health > 0) then return false end
+            root.AssemblyLinearVelocity = Vector3.zero
+            if i < steps then
+                local inter = startCf:Lerp(targetCf, i / steps)
+                root.CFrame = inter + Vector3.new(0, 6, 0)
+            else
+                root.CFrame = targetCf
+            end
+            task.wait(0.12)
+        end
+        return true
+    end
+
+    function Features.GivePrisonGun(toolName)
+        task.spawn(function()
+            local char = player and player.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if not (char and hum and hum.Health > 0 and root) then return end
+
+            local giver = findPrisonGiverByToolName(toolName, root.Position)
+            local rs = game:GetService("ReplicatedStorage")
+            local rem = rs and rs:FindFirstChild("Remotes")
+            local giverPressed = rem and rem:FindFirstChild("GiverPressed")
+            if not (giver and giverPressed) then
+                RATAHUB:Notify({ Title = "Prison Life", Content = toolName .. " not found", Duration = 1.5 })
+                return
+            end
+
+            local orig = root.CFrame
+            local targetCf = giver:GetPivot() + Vector3.new(0, 2, 0)
+            if not stepPrisonTeleport(root, hum, targetCf) then return end
+            task.wait(0.14)
+            pcall(function() giverPressed:FireServer(giver) end)
+            task.wait(0.16)
+            stepPrisonTeleport(root, hum, orig)
+            RATAHUB:Notify({
+                Title = "Prison Life",
+                Content = hasPrisonTool(toolName) and ("Got " .. toolName) or ("Tried " .. toolName),
+                Duration = 1.2,
+            })
+        end)
+    end
+
+    function Features.EscapePrison()
+        task.spawn(function()
+            local char = player and player.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if not (char and hum and hum.Health > 0 and root) then return end
+            local crim = workspace:FindFirstChild("Criminals Spawn")
+            local sp = crim and crim:FindFirstChild("SpawnLocation")
+            local targetCf = sp and (sp.CFrame + Vector3.new(0, 3, 0)) or CFrame.new(-975, 108, 2058)
+            stepPrisonTeleport(root, hum, targetCf)
+            RATAHUB:Notify({ Title = "Prison Life", Content = "Escaped to Criminal Base", Duration = 1.5 })
+        end)
+    end
+end)()
 
 -- DA HOOD: hook a la funcion getAim del juego
 -- ------------------------------------------------------------------
@@ -12775,7 +13845,7 @@ end))
 --------------------------------------------------------------
 -- 1. MAIN TAB
 --------------------------------------------------------------
-do
+;(function()
     local main = win:CreateTab({ Name = "Main", Icon = "◆", SubTitle = "Movement, player and utility", Subtabs = {"Main", "Player", "Extras"} })
     local M = Config.Main
 
@@ -13003,8 +14073,8 @@ do
     -- Torso y el HRP de golpe.
     Controls.Main.HitboxTargetPart = main:CreateDropdown({
         Name = "Hitbox Target Part",
-        Options = { "Head", "Torso", "HumanoidRootPart" },
-        CurrentOption = M.Player.HitboxTargetPart or "Head",
+        Options = { "Head", "HumanoidRootPart" },
+        CurrentOption = (M.Player.HitboxTargetPart == "HumanoidRootPart") and "HumanoidRootPart" or "Head",
         Callback = function(Value)
             M.Player.HitboxTargetPart = Value
             if M.Player.HitboxExpander then
@@ -13099,12 +14169,12 @@ do
             Features.SetAntiAFK(Value)
         end,
     })
-end
+end)();
 
 --------------------------------------------------------------
 -- 2. ESP TAB
 --------------------------------------------------------------
-do
+(function()
     local esp = win:CreateTab({ Name = "ESP", Icon = "👁", SubTitle = "Visual extra-sensory perception", Subtabs = {"Main", "Configuration", "Damage Indicator"} })
     local E = Config.ESP
 
@@ -13883,7 +14953,7 @@ do
             E.DamageIndicatorSourceSilent = Value
         end,
     })
-end
+end)()
 
 --------------------------------------------------------------
 -- 3. AIMLOCK TAB
@@ -14239,11 +15309,16 @@ end
 -- Solo comparten el orden de los controles; cada una tiene su
 -- propia config, su propio runtime y su propio sync.
 --------------------------------------------------------------
-do
-    local silent = win:CreateTab({
-        Name = "Silent", Icon = "⌁",
-        SubTitle = "Silent configuration",
-        Subtabs = { "Prison Life", "Da Hood" },
+(function()
+    local prisonTab = win:CreateTab({
+        Name = "Prison Life", Icon = "⌁",
+        SubTitle = "Prison Life silent & features",
+        Subtabs = { "Silent", "Features" },
+    })
+    local daHoodTab = win:CreateTab({
+        Name = "Da Hood", Icon = "⌁",
+        SubTitle = "Da Hood silent configuration",
+        Subtabs = { "Silent" },
     })
     local S = Config.Silent
 
@@ -14252,7 +15327,8 @@ do
     -- layout es identico, pero la logica interna es independiente.
     local VARIANTS = {
         {
-            subtab    = "Prison Life",
+            tab       = prisonTab,
+            subtab    = "Silent",
             cfg       = S.Prison,
             runtime   = "Prison",
             label     = "Prison Silent",
@@ -14265,7 +15341,8 @@ do
             },
         },
         {
-            subtab    = "Da Hood",
+            tab       = daHoodTab,
+            subtab    = "Silent",
             cfg       = S.DaHood,
             runtime   = "DaHood",
             label     = "Da Hood Silent",
@@ -14279,6 +15356,7 @@ do
     }
 
     for _, V in ipairs(VARIANTS) do
+        local silent = V.tab
         local C  = V.cfg
         local RT = Runtime.Silent[V.runtime] or {}
 
@@ -14419,36 +15497,6 @@ do
             end,
         })
 
-        if V.runtime == "Prison" then
-            Controls.Silent[V.runtime].RapidFire = silent:CreateToggle({
-                Name = "Rapid Fire",
-                CurrentValue = C.RapidFire or false,
-                Callback = function(Value)
-                    Features.SetPrisonRapidFire(Value)
-                end,
-            })
-            Controls.Silent[V.runtime].RapidFireDelay = silent:CreateSlider({
-                Name = "Rapid Fire Delay",
-                Range = { 0.01, 0.25 },
-                Increment = 0.01,
-                Suffix = "s",
-                CurrentValue = C.RapidFireDelay or 0.03,
-                Callback = function(Value)
-                    C.RapidFireDelay = Value
-                    if C.RapidFire then
-                        Features.UpdatePrisonRapidFire()
-                    end
-                end,
-            })
-            Controls.Silent[V.runtime].NoSpread = silent:CreateToggle({
-                Name = "No Spread",
-                CurrentValue = C.NoSpread or false,
-                Callback = function(Value)
-                    Features.SetPrisonNoSpread(Value)
-                end,
-            })
-        end
-
         -- =========================================================
         -- SECCION 2: "Configuration" (propia de cada variante)
         -- =========================================================
@@ -14581,7 +15629,101 @@ do
         end
 
     end
-end
+
+    -- =========================================================
+    -- PRISON LIFE -> SUBTAB "Features"
+    -- =========================================================
+    do
+        local PC = S.Prison
+        prisonTab:CreateSection("Weapon Mods", { Subtab = "Features", Side = "left" })
+
+        Controls.Silent.Prison.RapidFire = prisonTab:CreateToggle({
+            Name = "Rapid Fire",
+            CurrentValue = PC.RapidFire or false,
+            Callback = function(Value)
+                Features.SetPrisonRapidFire(Value)
+            end,
+        })
+        Controls.Silent.Prison.RapidFireDelay = prisonTab:CreateSlider({
+            Name = "Rapid Fire Delay",
+            Range = { 0.01, 0.25 },
+            Increment = 0.01,
+            Suffix = "s",
+            CurrentValue = PC.RapidFireDelay or 0.03,
+            Callback = function(Value)
+                PC.RapidFireDelay = Value
+                if PC.RapidFire then
+                    Features.UpdatePrisonRapidFire()
+                end
+            end,
+        })
+        Controls.Silent.Prison.NoSpread = prisonTab:CreateToggle({
+            Name = "No Spread",
+            CurrentValue = PC.NoSpread or false,
+            Callback = function(Value)
+                Features.SetPrisonNoSpread(Value)
+            end,
+        })
+        Controls.Silent.Prison.MaxRange = prisonTab:CreateToggle({
+            Name = "Max Range",
+            CurrentValue = PC.MaxRange or false,
+            Callback = function(Value)
+                Features.SetPrisonMaxRange(Value)
+            end,
+        })
+        Controls.Silent.Prison.InstantReload = prisonTab:CreateToggle({
+            Name = "Instant Reload",
+            CurrentValue = PC.InstantReload or false,
+            Callback = function(Value)
+                Features.SetPrisonInstantReload(Value)
+            end,
+        })
+
+        prisonTab:CreateSection("Defense", { Subtab = "Features", Side = "right" })
+
+        Controls.Silent.Prison.AntiTaser = prisonTab:CreateToggle({
+            Name = "Anti Taser",
+            CurrentValue = PC.AntiTaser or false,
+            Callback = function(Value)
+                Features.SetPrisonAntiTaser(Value)
+            end,
+        })
+        Controls.Silent.Prison.AntiArrest = prisonTab:CreateToggle({
+            Name = "Anti Arrest",
+            CurrentValue = PC.AntiArrest or false,
+            Callback = function(Value)
+                Features.SetPrisonAntiArrest(Value)
+            end,
+        })
+        Controls.Silent.Prison.AntiHit = prisonTab:CreateToggle({
+            Name = "Anti Hit (Melee)",
+            CurrentValue = PC.AntiHit or false,
+            Callback = function(Value)
+                Features.SetPrisonAntiHit(Value)
+            end,
+        })
+
+        prisonTab:CreateSection("Escape", { Subtab = "Features", Side = "left" })
+
+        prisonTab:CreateButton({
+            Name = "Escape Prison",
+            Callback = function()
+                Features.EscapePrison()
+            end,
+        })
+
+        prisonTab:CreateSection("Guns", { Subtab = "Features", Side = "right" })
+
+        for _, gunName in ipairs({ "AK-47", "M4A1", "FAL", "MP5", "Remington 870", "M700" }) do
+            prisonTab:CreateButton({
+                Name = "Get " .. gunName,
+                Callback = function()
+                    Features.GivePrisonGun(gunName)
+                end,
+            })
+        end
+    end
+end)()
 
 --------------------------------------------------------------
 -- 6. EXTRAS TAB
@@ -14752,7 +15894,7 @@ end
 --------------------------------------------------------------
 -- 8. SOUNDS TAB
 --------------------------------------------------------------
-do
+(function()
     local sounds = win:CreateTab({ Name = "Sounds", Icon = "♪", SubTitle = "Lock and hit sound configuration" })
     local S = Config.Sounds
 
@@ -14847,12 +15989,12 @@ do
             pcall(function() Features.HudDestroy() end)
         end,
     })
-end
+end)();
 
 --------------------------------------------------------------
 -- 9. SETTINGS TAB
 --------------------------------------------------------------
-do
+(function()
     local settings = win:CreateTab({ Name = "Settings", Icon = "⚙", SubTitle = "Hub preferences and configuration" })
     local W = Config.Settings.Watermark
 
@@ -14971,7 +16113,7 @@ do
         end,
     })
 
-    end
+    end)()
 
 -- =================================================================
 -- [6] INICIALIZACIÓN FINAL
@@ -15047,6 +16189,9 @@ if not Runtime.SilentLockLoop then
                 end
             end
         end
+        if doRefresh and Features.UpdatePrisonInstaKillButton then
+            pcall(Features.UpdatePrisonInstaKillButton)
+        end
     end)
 end
 
@@ -15086,6 +16231,12 @@ function Features.CleanupAll()
     pcall(function() Features.SetTweenTP(false) end)
     pcall(function() Features.SetPrisonRapidFire(false) end)
     pcall(function() Features.SetPrisonNoSpread(false) end)
+    pcall(function() Features.SetPrisonMaxRange(false) end)
+    pcall(function() Features.SetPrisonInstantReload(false) end)
+    pcall(function() Features.SetPrisonAntiTaser(false) end)
+    pcall(function() Features.SetPrisonAntiArrest(false) end)
+    pcall(function() Features.SetPrisonAntiHit(false) end)
+    pcall(function() if Features.DestroyPrisonInstaKill then Features.DestroyPrisonInstaKill() end end)
     -- Doble seguro: los Set* de arriba ya desconectan, pero si algo tiro antes
     -- de llegar a ellos la conexion podria quedar viva.
     if Runtime.NoFallConn then
