@@ -2266,10 +2266,11 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 			BindBtn.Text = "..."
 			local Conn
 			Conn = Services.Input.InputBegan:Connect(function(Key, Focused)
-				if Focused then return end
 				local InputType = Key.UserInputType
-				if InputType == Enum.UserInputType.Keyboard and (Key.KeyCode == Enum.KeyCode.Escape or Key.KeyCode == Enum.KeyCode.Backspace) then
+				if InputType == Enum.UserInputType.Keyboard and (Key.KeyCode == Enum.KeyCode.Escape or Key.KeyCode.Backspace == Key.KeyCode) then
 					CurrentKey = nil
+				elseif Focused then
+					return
 				elseif table.find(MouseTypes, InputType) then
 					CurrentKey = InputType
 				elseif InputType == Enum.UserInputType.Keyboard then
@@ -7791,12 +7792,24 @@ pcall(function()
     end))
 end)
 
+local FriendsLastRetry = {}
 function Features.IsFriend(targetPlayer)
     if not targetPlayer or targetPlayer == player then return false end
-    if FriendsCache[targetPlayer] ~= nil then return FriendsCache[targetPlayer] end
-    if FriendsCache[targetPlayer.UserId] ~= nil then return FriendsCache[targetPlayer.UserId] end
-    if FriendsCache[targetPlayer.Name] ~= nil then return FriendsCache[targetPlayer.Name] end
-    CacheFriendStatus(targetPlayer)
+    if FriendsCache[targetPlayer] == true or FriendsCache[targetPlayer.UserId] == true or FriendsCache[targetPlayer.Name] == true then
+        return true
+    end
+    local okS, st = pcall(function() return player:GetFriendStatus(targetPlayer) end)
+    if okS and st == Enum.FriendStatus.Friend then
+        FriendsCache[targetPlayer] = true
+        FriendsCache[targetPlayer.UserId] = true
+        FriendsCache[targetPlayer.Name] = true
+        return true
+    end
+    local now = os.clock()
+    if (now - (FriendsLastRetry[targetPlayer] or 0)) >= 5 then
+        FriendsLastRetry[targetPlayer] = now
+        CacheFriendStatus(targetPlayer)
+    end
     return false
 end
 
@@ -8563,7 +8576,9 @@ function Features.UpdateEspVisuals(entry, character, hum, posX, posY, w, h)
 		-- una funcion que llaman cinco sitios. El guard de abajo (entry.gradColor
 		-- ~= gcol) hace que solo se reescriba el ColorSequence cuando el color
 		-- cambia de verdad, y comparar Color3 con ~= compara sus componentes.
-		if cfg.TeamColorFilledBox then
+		if cfg.FriendCheck and entry.plr and Features.IsFriend(entry.plr) then
+			gcol = Color3.fromRGB(0, 255, 120)
+		elseif cfg.TeamColorFilledBox then
 			local tcol = Features.GetTeamColor(entry.plr)
 			if tcol then gcol = tcol end
 		end
@@ -8735,8 +8750,12 @@ function Features.UpdateEspVisuals(entry, character, hum, posX, posY, w, h)
 		v.hpTxt.Visible = false
 	end
 	-- ================= CHAMS =================
-	Features.UpdateChams(entry, character, hum,
-		cfg.ChamsOutlineColor, cfg.ChamsFillColor)
+	local chamsOut, chamsFill = cfg.ChamsOutlineColor, cfg.ChamsFillColor
+	if cfg.FriendCheck and entry.plr and Features.IsFriend(entry.plr) then
+		chamsOut = Color3.fromRGB(0, 255, 120)
+		chamsFill = Color3.fromRGB(0, 255, 120)
+	end
+	Features.UpdateChams(entry, character, hum, chamsOut, chamsFill)
 end
 
 function Features.HideEspVisuals(entry)
@@ -14397,7 +14416,7 @@ xpcall(function()
     verLbl.TextTruncate = Enum.TextTruncate.AtEnd
     verLbl.TextXAlignment = Enum.TextXAlignment.Left
     verLbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
-    verLbl.Text = "Hub Version: 1.4.8"
+    verLbl.Text = "Hub Version: 1.4.11"
     verLbl.Parent = infoCard
     table.insert(homeThemeHooks.descs, verLbl)
 
