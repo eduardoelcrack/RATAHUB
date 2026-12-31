@@ -1522,17 +1522,60 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 	end
 
 	--// Shared Modal Helpers (Original Dropdown + Aesthetic ColorPicker)
+	local ActiveDropdownClose = nil
 	local function SetupDropdownModal(Example, OnClose)
+		if ActiveDropdownClose then
+			pcall(ActiveDropdownClose)
+			ActiveDropdownClose = nil
+		end
+		Example.Name = "ActiveDropdownModal"
+		Example.ZIndex = 36
+
+		local Blocker = Instance.new("TextButton", Window)
+		Blocker.Name = "DropdownModalBlocker"
+		Blocker.Size = UDim2.fromScale(1, 1)
+		Blocker.BackgroundTransparency = 1
+		Blocker.Text = ""
+		Blocker.AutoButtonColor = false
+		Blocker.Active = true
+		Blocker.ZIndex = 34
+
+		local DDragging, DStartMouse, DStartWinPos = false, nil, nil
+		local DBeganConn = Blocker.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				DDragging = true
+				DStartMouse = i.Position
+				DStartWinPos = Window.Position
+			end
+		end)
+		local DMoveConn = Services.Input.InputChanged:Connect(function(i)
+			if DDragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+				local d = i.Position - DStartMouse
+				Window.Position = UDim2.new(DStartWinPos.X.Scale, DStartWinPos.X.Offset + d.X, DStartWinPos.Y.Scale, DStartWinPos.Y.Offset + d.Y)
+			end
+		end)
+		local DEndConn = Services.Input.InputEnded:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				DDragging = false
+			end
+		end)
+
 		local Buttons = Example["Top"]["Buttons"]
 		local Closed = false
 		local function CloseModal()
 			if Closed then return end
 			Closed = true
+			if ActiveDropdownClose == CloseModal then ActiveDropdownClose = nil end
+			pcall(function() DBeganConn:Disconnect() end)
+			pcall(function() DMoveConn:Disconnect() end)
+			pcall(function() DEndConn:Disconnect() end)
+			if Blocker and Blocker.Parent then Blocker:Destroy() end
 			Tween(BG, .25, { BackgroundTransparency = 1 })
 			Animations:Close(Example)
 			Destroy(Example)
 			if OnClose then OnClose() end
 		end
+		ActiveDropdownClose = CloseModal
 		for _, Button in next, Buttons:GetChildren() do
 			if Button:IsA("TextButton") then
 				if Button.Name == "Close" then
@@ -2020,6 +2063,7 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 
 		local function ApplyVisual(Val)
 			Value = Val == true
+			ToggleRow:SetAttribute("ToggleState", Value)
 			if ToggleRow:FindFirstChild("Value") then
 				ToggleRow.Value.Value = Value
 			end
@@ -2327,6 +2371,7 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 			local AC = Instance.new("UICorner", AmountBox); AC.CornerRadius = UDim.new(0, 4)
 
 			Track = Instance.new("Frame", Row)
+			Track.Name = "SliderTrack"
 			Track.Position = UDim2.new(0, 4, 0, 26)
 			Track.Size = UDim2.new(1, -8, 0, 5)
 			Track.BackgroundColor3 = Theme.Interactables
@@ -2334,6 +2379,7 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 			local TC = Instance.new("UICorner", Track); TC.CornerRadius = UDim.new(1, 0)
 
 			Fill = Instance.new("Frame", Track)
+			Fill.Name = "SliderFill"
 			Fill.Size = UDim2.fromScale(0, 1)
 			Fill.BackgroundColor3 = Theme.Accent
 			Fill.BorderSizePixel = 0
@@ -2710,11 +2756,18 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 				if Label:IsA("Frame") then
 					if Label.Parent == Window then
 						Label.BackgroundColor3 = Theme.Secondary
-					elseif Label.Parent:FindFirstChild("Value") then
-						local Toggle = Label.Parent.Value
-						if not Toggle.Value then
+					elseif Label.Parent:FindFirstChild("Value") or Label.Parent:GetAttribute("ToggleState") ~= nil then
+						local IsOn = (Label.Parent:FindFirstChild("Value") and Label.Parent.Value.Value) or (Label.Parent:GetAttribute("ToggleState") == true)
+						if IsOn then
+							Label.BackgroundColor3 = Theme.Accent or Color3.fromRGB(153, 155, 255)
+							if Label:FindFirstChild("Circle") then
+								Label.Circle.BackgroundColor3 = Color3.new(1, 1, 1)
+							end
+						else
 							Label.BackgroundColor3 = Theme.Interactables
-							Label.Circle.BackgroundColor3 = Theme.Primary
+							if Label:FindFirstChild("Circle") then
+								Label.Circle.BackgroundColor3 = Theme.Primary
+							end
 						end
 					else
 						Label.BackgroundColor3 = Theme.Interactables
@@ -2794,10 +2847,20 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 				Descendant.BackgroundTransparency = 1
 			elseif Descendant:IsA("Frame") and Descendant.Name == "ColorPickerPopup" then
 				Descendant.BackgroundColor3 = Theme.Secondary
-			elseif Descendant:IsA("Frame") and (Descendant.Name == "LibraryCustomCard" or Descendant.Name == "GroupContainer" or Descendant.Name == "SidebarProfileCard") then
+			elseif Descendant:IsA("Frame") and (Descendant.Name == "LibraryCustomCard" or Descendant.Name == "GroupContainer" or Descendant.Name == "SidebarProfileCard" or Descendant.Name == "SidebarSearchWrap") then
 				Descendant.BackgroundColor3 = Theme.Component
 				local St = Descendant:FindFirstChildOfClass("UIStroke")
 				if St then St.Color = Theme.Outline end
+			elseif Descendant:IsA("TextBox") and Descendant.Name == "SidebarSearchBox" then
+				Descendant.TextColor3 = Theme.Title
+				Descendant.PlaceholderColor3 = Theme.Description
+			elseif Descendant:IsA("TextButton") and Descendant.Parent and Descendant.Parent.Name == "SidebarSearchResults" then
+				Descendant.BackgroundColor3 = Theme.Component
+				Descendant.TextColor3 = Theme.Title
+			elseif Descendant:IsA("Frame") and Descendant.Name == "SliderTrack" then
+				Descendant.BackgroundColor3 = Theme.Interactables
+			elseif Descendant:IsA("Frame") and Descendant.Name == "SliderFill" then
+				Descendant.BackgroundColor3 = Theme.Accent or Color3.fromRGB(153, 155, 255)
 			elseif Descendant:IsA("Frame") and Descendant.Name == "SidebarProfileDivider" then
 				Descendant.BackgroundColor3 = Theme.Outline
 			elseif Descendant:IsA("TextButton") and Descendant.Name == "LibraryCustomButton" then
@@ -10919,6 +10982,7 @@ end
 -- asi que el loop solo aplica CanCollide sobre una lista ya construida.
 --=====================================================================
 local flingParts = {}          -- lista de BasePart de otros personajes
+local flingOrig = {}           -- [part] = CanCollide original
 local flingConns = {}          -- conexiones de DescendantAdded/Removing
 local flingWatched = {}        -- [character] = true (evita doble watcher)
 local flingPlayers = {}        -- [player] = true (jugadores vigilados)
@@ -10929,12 +10993,14 @@ local function flingWatchChar(char)
 
     local function onAdded(child)
         if child:IsA("BasePart") then
+            if flingOrig[child] == nil then flingOrig[child] = child.CanCollide end
             child.CanCollide = false
             table.insert(flingParts, child)
         end
     end
     local function onRemoved(child)
         if child:IsA("BasePart") then
+            flingOrig[child] = nil
             for i = #flingParts, 1, -1 do
                 if flingParts[i] == child then
                     table.remove(flingParts, i)
@@ -10949,6 +11015,7 @@ local function flingWatchChar(char)
     -- barrido inicial de ESE personaje (una sola vez, no por frame)
     for _, part in ipairs(char:GetDescendants()) do
         if part:IsA("BasePart") then
+            if flingOrig[part] == nil then flingOrig[part] = part.CanCollide end
             part.CanCollide = false
             table.insert(flingParts, part)
         end
@@ -10995,6 +11062,12 @@ function Features.SetAntiFling(enabled)
             Runtime.AntiFling.conn = nil
         end
         for _, c in ipairs(flingConns) do pcall(function() c:Disconnect() end) end
+        for part, orig in pairs(flingOrig) do
+            if part and part.Parent then
+                pcall(function() part.CanCollide = orig end)
+            end
+        end
+        table.clear(flingOrig)
         table.clear(flingConns)
         table.clear(flingParts)
         table.clear(flingWatched)
@@ -14083,13 +14156,16 @@ end
 -- 0. HOME TAB
 --------------------------------------------------------------
 xpcall(function()
-    local T = type(Theme) == "table" and Theme or {
-        Primary = Color3.fromRGB(16, 18, 24),
-        Secondary = Color3.fromRGB(22, 24, 30),
-        Accent = Color3.fromRGB(88, 130, 255),
-        Outline = Color3.fromRGB(45, 50, 62),
-        Title = Color3.fromRGB(240, 244, 255),
-        Description = Color3.fromRGB(150, 160, 180),
+    local curTheme = (type(getgenv) == "function" and getgenv().RATAHUB_CURRENT_THEME)
+    local T = (type(curTheme) == "table" and curTheme) or (type(Theme) == "table" and Theme) or {
+        Primary = Color3.fromRGB(30, 30, 30),
+        Secondary = Color3.fromRGB(35, 35, 35),
+        Component = Color3.fromRGB(40, 40, 40),
+        Interactables = Color3.fromRGB(45, 45, 45),
+        Accent = Color3.fromRGB(153, 155, 255),
+        Outline = Color3.fromRGB(42, 42, 46),
+        Title = Color3.fromRGB(240, 240, 240),
+        Description = Color3.fromRGB(200, 200, 200),
     }
     local Theme = T
     local nlWindow = win._nlWindow
@@ -14104,9 +14180,11 @@ xpcall(function()
         accentGrads = {},
         secondaryBg = {},
         primaryBg = {},
+        interactablesBg = {},
         outlines = {},
         titles = {},
         descs = {},
+        placeholders = {},
     }
     local function applyHomeTheme(t)
         if type(t) ~= "table" then return end
@@ -14114,6 +14192,7 @@ xpcall(function()
         local brightAcc = acc:Lerp(Color3.new(1, 1, 1), 0.38)
         local sec = t.Secondary or T.Secondary
         local pri = t.Primary or T.Primary
+        local inter = t.Interactables or t.Component or T.Interactables or T.Secondary
         local out = t.Outline or T.Outline
         local tit = t.Title or T.Title
         local dsc = t.Description or T.Description
@@ -14149,6 +14228,9 @@ xpcall(function()
         for _, inst in ipairs(homeThemeHooks.primaryBg) do
             if inst and inst.Parent then inst.BackgroundColor3 = pri end
         end
+        for _, inst in ipairs(homeThemeHooks.interactablesBg) do
+            if inst and inst.Parent then inst.BackgroundColor3 = inter end
+        end
         for _, inst in ipairs(homeThemeHooks.outlines) do
             if inst and inst.Parent then inst.Color = out end
         end
@@ -14157,6 +14239,9 @@ xpcall(function()
         end
         for _, inst in ipairs(homeThemeHooks.descs) do
             if inst and inst.Parent then inst.TextColor3 = dsc end
+        end
+        for _, inst in ipairs(homeThemeHooks.placeholders) do
+            if inst and inst.Parent then inst.PlaceholderColor3 = dsc end
         end
     end
     if borosWindow and type(borosWindow.SetTheme) == "function" then
@@ -14219,10 +14304,12 @@ xpcall(function()
     local avatar = Instance.new("ImageLabel")
     avatar.Size = UDim2.fromOffset(46, 46)
     avatar.Position = UDim2.new(0, 14, 0.5, -23)
-    avatar.BackgroundColor3 = Theme.Primary or Color3.fromRGB(16, 18, 24)
+    avatar.BackgroundColor3 = Theme.Interactables or Theme.Primary or Color3.fromRGB(45, 45, 45)
+    avatar.BackgroundTransparency = 0.3
     avatar.BorderSizePixel = 0
     avatar.Image = ""
     avatar.Parent = welcomeCard
+    table.insert(homeThemeHooks.interactablesBg, avatar)
     Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
     local avStroke = Instance.new("UIStroke", avatar)
     avStroke.Color = Theme.Accent or Color3.fromRGB(88, 130, 255)
@@ -14230,7 +14317,7 @@ xpcall(function()
     table.insert(homeThemeHooks.accentColor, avStroke)
     task.spawn(function()
         local ok, img = pcall(function()
-            return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+            return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
         end)
         if ok and img and avatar.Parent then avatar.Image = img end
     end)
@@ -14247,6 +14334,7 @@ xpcall(function()
     wTitle.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
     wTitle.Text = "Welcome, " .. (player.DisplayName or player.Name)
     wTitle.Parent = welcomeCard
+    table.insert(homeThemeHooks.titles, wTitle)
 
     local wSub = Instance.new("TextLabel")
     wSub.BackgroundTransparency = 1
@@ -14259,6 +14347,7 @@ xpcall(function()
     wSub.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
     wSub.Text = "@" .. player.Name
     wSub.Parent = welcomeCard
+    table.insert(homeThemeHooks.descs, wSub)
 
     local execName = "Unknown"
     pcall(function()
@@ -14281,8 +14370,9 @@ xpcall(function()
     verLbl.TextTruncate = Enum.TextTruncate.AtEnd
     verLbl.TextXAlignment = Enum.TextXAlignment.Left
     verLbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
-    verLbl.Text = "Hub Version: 1.4.2"
+    verLbl.Text = "Hub Version: 1.4.5"
     verLbl.Parent = infoCard
+    table.insert(homeThemeHooks.descs, verLbl)
 
     local execLbl = Instance.new("TextLabel")
     execLbl.BackgroundTransparency = 1
@@ -14295,11 +14385,12 @@ xpcall(function()
     execLbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
     execLbl.Text = "Executor"
     execLbl.Parent = infoCard
+    table.insert(homeThemeHooks.descs, execLbl)
 
     local sunc = Features.sUNC or { percent = 0, statusText = "May many functions won't work", statusColor = Color3.fromRGB(245, 190, 65), results = {} }
     local suncBtn = Instance.new("TextButton")
-    suncBtn.BackgroundColor3 = Color3.new(1, 1, 1)
-    suncBtn.BackgroundTransparency = 0.94
+    suncBtn.BackgroundColor3 = Theme.Interactables or Theme.Component or Color3.fromRGB(45, 45, 45)
+    suncBtn.BackgroundTransparency = 0.2
     suncBtn.Position = UDim2.new(0.42, 0, 0, 25)
     suncBtn.Size = UDim2.new(0.58, -12, 0, 18)
     suncBtn.Font = Enum.Font.GothamBold
@@ -14309,6 +14400,7 @@ xpcall(function()
     suncBtn.Text = "sUNC " .. tostring(sunc.percent) .. "% v"
     suncBtn.AutoButtonColor = false
     suncBtn.Parent = infoCard
+    table.insert(homeThemeHooks.interactablesBg, suncBtn)
     Instance.new("UICorner", suncBtn).CornerRadius = UDim.new(0, 4)
 
     local execVal = Instance.new("TextLabel")
@@ -14322,6 +14414,7 @@ xpcall(function()
     execVal.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
     execVal.Text = execName
     execVal.Parent = infoCard
+    table.insert(homeThemeHooks.titles, execVal)
 
     local execStatus = Instance.new("TextLabel")
     execStatus.BackgroundTransparency = 1
@@ -14371,6 +14464,7 @@ xpcall(function()
         desc.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
         desc.Text = tostring(item.desc or "")
         desc.Parent = row
+        table.insert(homeThemeHooks.descs, desc)
     end
 
     suncBtn.MouseButton1Click:Connect(function()
@@ -14413,6 +14507,7 @@ xpcall(function()
         tLbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
         tLbl.Text = titleText
         tLbl.Parent = card
+        table.insert(homeThemeHooks.descs, tLbl)
 
         local vLbl = Instance.new("TextLabel")
         vLbl.BackgroundTransparency = 1
@@ -14424,6 +14519,7 @@ xpcall(function()
         vLbl.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
         vLbl.Text = "--"
         vLbl.Parent = card
+        table.insert(homeThemeHooks.titles, vLbl)
 
         local barHolder = Instance.new("Frame")
         barHolder.BackgroundTransparency = 1
@@ -14489,6 +14585,7 @@ xpcall(function()
     sTitle.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
     sTitle.Text = "Session Time"
     sTitle.Parent = sessionCard
+    table.insert(homeThemeHooks.descs, sTitle)
 
     local sVal = Instance.new("TextLabel")
     sVal.BackgroundTransparency = 1
@@ -14500,6 +14597,7 @@ xpcall(function()
     sVal.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
     sVal.Text = "00:00"
     sVal.Parent = sessionCard
+    table.insert(homeThemeHooks.titles, sVal)
 
     local sDot = Instance.new("Frame")
     sDot.Position = UDim2.new(0, 12, 0, 74)
@@ -14520,6 +14618,7 @@ xpcall(function()
     sActive.TextColor3 = Theme.Title or Color3.fromRGB(220, 225, 240)
     sActive.Text = "Active session"
     sActive.Parent = sessionCard
+    table.insert(homeThemeHooks.titles, sActive)
 
     local sJoined = Instance.new("TextLabel")
     sJoined.BackgroundTransparency = 1
@@ -14532,6 +14631,7 @@ xpcall(function()
     sJoined.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
     sJoined.Text = "Joined: " .. os.date("%I:%M %p")
     sJoined.Parent = sessionCard
+    table.insert(homeThemeHooks.descs, sJoined)
 
     local sessionStartClock = os.clock()
     local homeConns = (Runtime and Runtime._GlobalConnections) or {}
@@ -14546,6 +14646,7 @@ xpcall(function()
         row.Size = UDim2.new(1, -24, 0, 36)
         row.BorderSizePixel = 0
         row.Parent = serverCard
+        table.insert(homeThemeHooks.primaryBg, row)
         Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
         local lbl = Instance.new("TextLabel")
@@ -14558,6 +14659,7 @@ xpcall(function()
         lbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
         lbl.Text = labelText
         lbl.Parent = row
+        table.insert(homeThemeHooks.descs, lbl)
 
         local val = Instance.new("TextLabel")
         val.BackgroundTransparency = 1
@@ -14570,30 +14672,34 @@ xpcall(function()
         val.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
         val.Text = valueText
         val.Parent = row
+        table.insert(homeThemeHooks.titles, val)
 
         local btn = Instance.new("TextButton")
         btn.Position = UDim2.new(1, -64, 0.5, -12)
         btn.Size = UDim2.fromOffset(56, 24)
-        btn.BackgroundColor3 = Color3.new(1, 1, 1)
-        btn.BackgroundTransparency = 0.93
+        btn.BackgroundColor3 = Theme.Interactables or Theme.Component or Color3.fromRGB(45, 45, 45)
+        btn.BackgroundTransparency = 0.15
         btn.Font = Enum.Font.GothamMedium
         btn.TextSize = 11
         btn.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
         btn.Text = "Copy"
         btn.AutoButtonColor = false
         btn.Parent = row
+        table.insert(homeThemeHooks.interactablesBg, btn)
+        table.insert(homeThemeHooks.titles, btn)
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
         local cStroke = Instance.new("UIStroke", btn)
-        cStroke.Color = Color3.new(1, 1, 1)
+        cStroke.Color = Theme.Outline or Color3.fromRGB(60, 65, 80)
         cStroke.Thickness = 1
-        cStroke.Transparency = 0.86
+        cStroke.Transparency = 0.35
+        table.insert(homeThemeHooks.outlines, cStroke)
         btn.MouseEnter:Connect(function()
-            TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundTransparency = 0.83 }):Play()
-            TweenService:Create(cStroke, TweenInfo.new(0.15), { Transparency = 0.72 }):Play()
+            TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundTransparency = 0 }):Play()
+            TweenService:Create(cStroke, TweenInfo.new(0.15), { Transparency = 0.1 }):Play()
         end)
         btn.MouseLeave:Connect(function()
-            TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundTransparency = 0.93 }):Play()
-            TweenService:Create(cStroke, TweenInfo.new(0.15), { Transparency = 0.86 }):Play()
+            TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundTransparency = 0.15 }):Play()
+            TweenService:Create(cStroke, TweenInfo.new(0.15), { Transparency = 0.35 }):Play()
         end)
         btn.MouseButton1Click:Connect(function()
             pcall(function() if setclipboard then setclipboard(valueText) end end)
@@ -14615,6 +14721,7 @@ xpcall(function()
     gameIcon.BorderSizePixel = 0
     gameIcon.Image = "rbxthumb://type=GameIcon&id=" .. tostring(game.GameId) .. "&w=150&h=150"
     gameIcon.Parent = gameCard
+    table.insert(homeThemeHooks.primaryBg, gameIcon)
     Instance.new("UICorner", gameIcon).CornerRadius = UDim.new(0, 8)
 
     local gameNameLbl = Instance.new("TextLabel")
@@ -14628,6 +14735,7 @@ xpcall(function()
     gameNameLbl.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
     gameNameLbl.Text = "Loading game..."
     gameNameLbl.Parent = gameCard
+    table.insert(homeThemeHooks.titles, gameNameLbl)
 
     local gameSubLbl = Instance.new("TextLabel")
     gameSubLbl.BackgroundTransparency = 1
@@ -14639,6 +14747,7 @@ xpcall(function()
     gameSubLbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
     gameSubLbl.Text = tostring(#Players:GetPlayers()) .. "/" .. tostring(Players.MaxPlayers or 0) .. " players"
     gameSubLbl.Parent = gameCard
+    table.insert(homeThemeHooks.descs, gameSubLbl)
 
     task.spawn(function()
         local ok, info = pcall(function()
@@ -14697,26 +14806,29 @@ xpcall(function()
         local b = Instance.new("TextButton")
         b.Position = UDim2.new((i - 1) / 4, (i - 1) * 2, 0, 0)
         b.Size = UDim2.new(0.25, -6, 1, 0)
-        b.BackgroundColor3 = Color3.new(1, 1, 1)
-        b.BackgroundTransparency = 0.93
+        b.BackgroundColor3 = Theme.Interactables or Theme.Component or Color3.fromRGB(45, 45, 45)
+        b.BackgroundTransparency = 0.15
         b.Font = Enum.Font.GothamMedium
         b.TextSize = 12
         b.TextColor3 = Theme.Title or Color3.fromRGB(240, 244, 255)
         b.Text = act.label
         b.AutoButtonColor = false
         b.Parent = actionsRow
+        table.insert(homeThemeHooks.interactablesBg, b)
+        table.insert(homeThemeHooks.titles, b)
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
         local bs = Instance.new("UIStroke", b)
-        bs.Color = Color3.new(1, 1, 1)
+        bs.Color = Theme.Outline or Color3.fromRGB(60, 65, 80)
         bs.Thickness = 1
-        bs.Transparency = 0.86
+        bs.Transparency = 0.35
+        table.insert(homeThemeHooks.outlines, bs)
         b.MouseEnter:Connect(function()
-            TweenService:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0.83 }):Play()
-            TweenService:Create(bs, TweenInfo.new(0.15), { Transparency = 0.72 }):Play()
+            TweenService:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0 }):Play()
+            TweenService:Create(bs, TweenInfo.new(0.15), { Transparency = 0.1 }):Play()
         end)
         b.MouseLeave:Connect(function()
-            TweenService:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0.93 }):Play()
-            TweenService:Create(bs, TweenInfo.new(0.15), { Transparency = 0.86 }):Play()
+            TweenService:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0.15 }):Play()
+            TweenService:Create(bs, TweenInfo.new(0.15), { Transparency = 0.35 }):Play()
         end)
         b.MouseButton1Click:Connect(function() act.fn(b) end)
     end
@@ -14728,6 +14840,7 @@ xpcall(function()
     joinRow.Size = UDim2.new(1, -24, 0, 32)
     joinRow.BorderSizePixel = 0
     joinRow.Parent = serverCard
+    table.insert(homeThemeHooks.primaryBg, joinRow)
     Instance.new("UICorner", joinRow).CornerRadius = UDim.new(0, 6)
 
     local jobBox = Instance.new("TextBox")
@@ -14743,6 +14856,8 @@ xpcall(function()
     jobBox.Text = ""
     jobBox.ClearTextOnFocus = false
     jobBox.Parent = joinRow
+    table.insert(homeThemeHooks.titles, jobBox)
+    table.insert(homeThemeHooks.placeholders, jobBox)
 
     local joinBtn = Instance.new("TextButton")
     joinBtn.Position = UDim2.new(1, -64, 0.5, -11)
@@ -14801,6 +14916,7 @@ xpcall(function()
             end
         end
     end))
+    applyHomeTheme(Theme)
 end, function(err)
     warn("[RATAHUB Home Error]", err)
 end)
@@ -17620,7 +17736,9 @@ end)();
         local nl = borosWindow and borosWindow.Gui
         if not nl then return nil end
         dimFrame = Instance.new("Frame")
-        dimFrame.Name = "RATAHUB_Dim"; dimFrame.Size = UDim2.fromScale(1, 1)
+        dimFrame.Name = "RATAHUB_Dim"
+        dimFrame.Position = UDim2.new(0, 0, 0, -64)
+        dimFrame.Size = UDim2.new(1, 0, 1, 64)
         dimFrame.BackgroundColor3 = Color3.new(0, 0, 0); dimFrame.BackgroundTransparency = 0.55
         dimFrame.BorderSizePixel = 0; dimFrame.ZIndex = 0; dimFrame.Visible = false; dimFrame.Parent = nl
         return dimFrame
