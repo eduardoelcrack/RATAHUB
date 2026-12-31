@@ -2803,7 +2803,7 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 		},
 		Classes = {
 			["ImageLabel"] = function(Label)
-				if Label.Image ~= "rbxassetid://6644618143" and Label.Name ~= "Avatar" then
+				if Label.Image ~= "rbxassetid://6644618143" and Label.Name ~= "Avatar" and not Label.Image:find("rbxthumb://", 1, true) and not Label.Image:find("https://", 1, true) then
 					Label.ImageColor3 = Theme.Icon
 				end
 			end,
@@ -3365,7 +3365,7 @@ local hudGui = create("ScreenGui", {
 --=====================================================================
 -- RATAHUB FRAMEWORK TABLE (Notify → Boros)
 --=====================================================================
-Features = Features or {}
+local Features = Features or {}
 local RATAHUB = {}
 RATAHUB.__index = RATAHUB
 
@@ -13984,22 +13984,26 @@ do
         kbGui.Parent = parentGui
         Features._keybindGui = kbGui
 
-        local T = type(Theme) == "table" and Theme or {
-            Secondary = Color3.fromRGB(22, 24, 30),
-            Accent = Color3.fromRGB(88, 130, 255),
-            Outline = Color3.fromRGB(45, 50, 62),
-            Title = Color3.fromRGB(240, 244, 255),
-            Description = Color3.fromRGB(150, 160, 180),
+        local curT = (type(getgenv) == "function" and getgenv().RATAHUB_CURRENT_THEME)
+        local T = (type(curT) == "table" and curT) or (type(Theme) == "table" and Theme) or {
+            Primary = Color3.fromRGB(30, 30, 30),
+            Secondary = Color3.fromRGB(35, 35, 35),
+            Component = Color3.fromRGB(40, 40, 40),
+            Interactables = Color3.fromRGB(45, 45, 45),
+            Accent = Color3.fromRGB(153, 155, 255),
+            Outline = Color3.fromRGB(42, 42, 46),
+            Title = Color3.fromRGB(240, 240, 240),
+            Description = Color3.fromRGB(200, 200, 200),
         }
 
         local panel = Instance.new("Frame")
         panel.Name = "Panel"
         panel.AnchorPoint = Vector2.new(0, 0.5)
         panel.Position = UDim2.new(0, 12, 0.5, 0)
-        panel.Size = UDim2.fromOffset(172, 0)
+        panel.Size = UDim2.fromOffset(178, 0)
         panel.AutomaticSize = Enum.AutomaticSize.Y
         panel.BackgroundColor3 = T.Secondary
-        panel.BackgroundTransparency = 0.14
+        panel.BackgroundTransparency = 0.1
         panel.BorderSizePixel = 0
         panel.Active = true
         panel.Draggable = true
@@ -14008,29 +14012,30 @@ do
         local pStroke = Instance.new("UIStroke", panel)
         pStroke.Color = T.Outline
         pStroke.Thickness = 1
-        pStroke.Transparency = 0.35
-
-        local topBar = Instance.new("Frame")
-        topBar.Size = UDim2.new(1, 0, 0, 2)
-        topBar.BackgroundColor3 = T.Accent
-        topBar.BorderSizePixel = 0
-        topBar.Parent = panel
-        Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 8)
+        pStroke.Transparency = 0.2
 
         local hdr = Instance.new("TextLabel")
         hdr.BackgroundTransparency = 1
         hdr.Position = UDim2.new(0, 10, 0, 5)
         hdr.Size = UDim2.new(1, -20, 0, 18)
-        hdr.Font = Enum.Font.GothamBold
+        hdr.Font = Enum.Font.GothamSemibold
         hdr.TextSize = 11
         hdr.TextXAlignment = Enum.TextXAlignment.Left
         hdr.TextColor3 = T.Title
         hdr.Text = "Keybinds"
         hdr.Parent = panel
 
+        local divider = Instance.new("Frame")
+        divider.Position = UDim2.new(0, 8, 0, 25)
+        divider.Size = UDim2.new(1, -16, 0, 1)
+        divider.BackgroundColor3 = T.Outline
+        divider.BackgroundTransparency = 0.35
+        divider.BorderSizePixel = 0
+        divider.Parent = panel
+
         local listBox = Instance.new("Frame")
         listBox.BackgroundTransparency = 1
-        listBox.Position = UDim2.new(0, 0, 0, 24)
+        listBox.Position = UDim2.new(0, 0, 0, 29)
         listBox.Size = UDim2.new(1, 0, 0, 0)
         listBox.AutomaticSize = Enum.AutomaticSize.Y
         listBox.Parent = panel
@@ -14040,7 +14045,26 @@ do
         lbPad.PaddingBottom = UDim.new(0, 8)
         local lbLay = Instance.new("UIListLayout", listBox)
         lbLay.SortOrder = Enum.SortOrder.LayoutOrder
-        lbLay.Padding = UDim.new(0, 3)
+        lbLay.Padding = UDim.new(0, 4)
+
+        function Features._applyKeybindTheme(nt)
+            if type(nt) ~= "table" then return end
+            T = nt
+            if panel and panel.Parent then panel.BackgroundColor3 = nt.Secondary or T.Secondary end
+            if pStroke and pStroke.Parent then pStroke.Color = nt.Outline or T.Outline end
+            if divider and divider.Parent then divider.BackgroundColor3 = nt.Outline or T.Outline end
+            if hdr and hdr.Parent then hdr.TextColor3 = nt.Title or T.Title end
+            if listBox and listBox.Parent then
+                for _, row in ipairs(listBox:GetChildren()) do
+                    if row:IsA("Frame") then
+                        local nm = row:FindFirstChild("BindName")
+                        local kv = row:FindFirstChild("BindKey")
+                        if nm then nm.TextColor3 = nt.Title or T.Title end
+                        if kv then kv.TextColor3 = nt.Accent or T.Accent end
+                    end
+                end
+            end
+        end
 
         local function keyName(k)
             if typeof(k) == "EnumItem" then return k.Name end
@@ -14127,6 +14151,7 @@ do
                 row.Parent = listBox
 
                 local nm = Instance.new("TextLabel")
+                nm.Name = "BindName"
                 nm.BackgroundTransparency = 1
                 nm.Size = UDim2.new(0.68, 0, 1, 0)
                 nm.Font = Enum.Font.Gotham
@@ -14138,6 +14163,7 @@ do
                 nm.Parent = row
 
                 local kv = Instance.new("TextLabel")
+                kv.Name = "BindKey"
                 kv.BackgroundTransparency = 1
                 kv.Position = UDim2.new(0.68, 0, 0, 0)
                 kv.Size = UDim2.new(0.32, 0, 1, 0)
@@ -14249,6 +14275,7 @@ xpcall(function()
         borosWindow.SetTheme = function(self, t, ...)
             local r = origSetTheme(self, t, ...)
             pcall(applyHomeTheme, t)
+            if Features._applyKeybindTheme then pcall(Features._applyKeybindTheme, t) end
             return r
         end
     end
@@ -14370,7 +14397,7 @@ xpcall(function()
     verLbl.TextTruncate = Enum.TextTruncate.AtEnd
     verLbl.TextXAlignment = Enum.TextXAlignment.Left
     verLbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
-    verLbl.Text = "Hub Version: 1.4.5"
+    verLbl.Text = "Hub Version: 1.4.8"
     verLbl.Parent = infoCard
     table.insert(homeThemeHooks.descs, verLbl)
 
