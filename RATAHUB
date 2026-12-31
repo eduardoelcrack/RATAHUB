@@ -2265,15 +2265,14 @@ function Library:CreateWindow(Settings: { Title: string, Size: UDim2, Transparen
 			Listening = true
 			BindBtn.Text = "..."
 			local Conn
-			Conn = Services.Input.InputBegan:Connect(function(Key, Focused)
+			Conn = Services.Input.InputBegan:Connect(function(Key)
+				if Services.Input:GetFocusedTextBox() then return end
 				local InputType = Key.UserInputType
-				if InputType == Enum.UserInputType.Keyboard and (Key.KeyCode == Enum.KeyCode.Escape or Key.KeyCode.Backspace == Key.KeyCode) then
+				if InputType == Enum.UserInputType.Keyboard and (Key.KeyCode == Enum.KeyCode.Escape or Key.KeyCode == Enum.KeyCode.Backspace) then
 					CurrentKey = nil
-				elseif Focused then
-					return
 				elseif table.find(MouseTypes, InputType) then
 					CurrentKey = InputType
-				elseif InputType == Enum.UserInputType.Keyboard then
+				elseif InputType == Enum.UserInputType.Keyboard and Key.KeyCode ~= Enum.KeyCode.Unknown then
 					CurrentKey = Key.KeyCode
 				else
 					return
@@ -14416,7 +14415,7 @@ xpcall(function()
     verLbl.TextTruncate = Enum.TextTruncate.AtEnd
     verLbl.TextXAlignment = Enum.TextXAlignment.Left
     verLbl.TextColor3 = Theme.Description or Color3.fromRGB(150, 160, 180)
-    verLbl.Text = "Hub Version: 1.4.11"
+    verLbl.Text = "Hub Version: 1.4.12"
     verLbl.Parent = infoCard
     table.insert(homeThemeHooks.descs, verLbl)
 
